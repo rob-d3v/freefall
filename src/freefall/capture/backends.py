@@ -152,6 +152,20 @@ class GrimBackend:
         if shutil.which("grim") is None:
             raise CaptureError("grim is missing: install it (pacman -S grim)")
         self.shows_cursor = shows_cursor
+        # Off when the user picked a monitor (--display N): capture stays there.
+        self.follow_focus = True
+
+    def follow(self, display: DisplayGeometry) -> DisplayGeometry:
+        """The focused monitor, or `display` when following is off or the
+        query fails (the capture then stays where it was)."""
+        if not self.follow_focus:
+            return display
+        from .displays_hypr import focused_display
+
+        try:
+            return focused_display() or display
+        except Exception:
+            return display
 
     def grab(self, display: DisplayGeometry, max_edge: int) -> Image.Image:
         import io

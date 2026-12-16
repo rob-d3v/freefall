@@ -33,6 +33,13 @@ def list_displays() -> list[DisplayGeometry]:
     return out
 
 
+def focused_display() -> DisplayGeometry | None:
+    for m in hyprland.monitors():
+        if m.get("focused"):
+            return geometry(m)
+    return None
+
+
 def monitor_name(display_id: int) -> str:
     for m in hyprland.monitors():
         if int(m["id"]) == display_id:

@@ -759,6 +759,10 @@ async def _run_async(args, cfg: Config) -> int:
     try:
         display = pick_display(cfg.display)
         backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
+        if hasattr(backend, "follow_focus"):
+            # Hyprland: start on, and follow, the focused monitor unless one was picked.
+            backend.follow_focus = not cfg.display
+            display = backend.follow(display)
     except Exception as exc:
         out(f"capture unavailable: {exc}")
         tele.close()

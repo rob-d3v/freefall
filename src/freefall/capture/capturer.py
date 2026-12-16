@@ -50,6 +50,11 @@ class Capturer:
     def capture_once(self) -> Frame | None:
         t = self.clock.now()
         t0 = time.monotonic()
+        follow = getattr(self.backend, "follow", None)
+        if follow is not None:
+            # Hyprland: the monitor with keyboard focus, so a `hypr focus` or
+            # `hypr workspace` onto the other monitor stays in view.
+            self.display = follow(self.display)
         img: Image.Image = self.backend.grab(self.display, self.max_edge)
         t1 = time.monotonic()
         self.stats["grabs"] += 1

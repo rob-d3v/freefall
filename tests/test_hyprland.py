@@ -102,3 +102,20 @@ def test_key_codes_cover_named_keys():
     for name in ("a", "z", "0", "9", "f1", "f12", "return", "cmd", "control", "-"):
         assert hyprland_input.key_name_to_code(name, ecodes) is not None, name
     assert hyprland_input.key_name_to_code("/", ecodes) is None  # typed as text instead
+
+
+def test_grim_follows_the_focused_monitor(monkeypatch):
+    from freefall.capture import backends
+    from freefall.types import DisplayGeometry
+
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/" + name)
+    grim = backends.GrimBackend()
+    start = DisplayGeometry(1, 0, 0, 2560, 1080, 1.0)
+    other = DisplayGeometry(0, 2560, 259, 1920, 1080, 1.0)
+    monkeypatch.setattr(displays_hypr, "focused_display", lambda: other)
+    assert grim.follow(start) == other
+    grim.follow_focus = False
+    assert grim.follow(start) == start
+    grim.follow_focus = True
+    monkeypatch.setattr(displays_hypr, "focused_display", lambda: (_ for _ in ()).throw(RuntimeError("gone")))
+    assert grim.follow(start) == start
