@@ -149,3 +149,47 @@ def test_dialog_input_is_the_answer(monkeypatch):
     monkeypatch.setattr("freefall.safety.gate._desktop_dialog", lambda: None)
     b._answering = True
     assert not f(b, 11.0)
+
+
+def test_timed_and_sustained_tasks():
+    from freefall.brain.loop import task_seconds, sustained_task
+    assert task_seconds("jogue mahjong por 1min") == 60
+    assert task_seconds("play for 30 seconds") == 30
+    assert task_seconds("jogue por um minuto") == 60
+    assert task_seconds("abre o chrome") is None
+    assert sustained_task("jogue mahjong no navegador")
+    assert sustained_task("keep scrolling the feed")
+    assert not sustained_task("abre uma aba nova e pesquisa mahjong online")
+
+
+def test_gemini_empty_reply_retries_then_explains(monkeypatch):
+    import asyncio
+    import pytest
+    from freefall.providers import gemini as G
+    from freefall.providers.base import Message, ProviderError
+
+    calls = []
+
+    async def fake_sse(url, headers, payload, timing, base_url):
+        calls.append(payload["generationConfig"]["maxOutputTokens"])
+        if len(calls) == 1:
+            yield {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "x", "thought": True}]}}],
+                   "usageMetadata": {"thoughtsTokenCount": 600}}
+        else:
+            yield {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "press ctrl+t\n"}]}}]}
+
+    monkeypatch.setattr(G, "sse_json", fake_sse)
+    p = G.GeminiProvider("gemini-4-hydrogen", "k", "https://x")
+
+    async def run():
+        return "".join([c async for c in p.stream([Message("user", "hi")], max_tokens=600)])
+
+    assert asyncio.run(run()) == "press ctrl+t\n"
+    assert calls == [600, 2400]
+
+    async def always_empty(url, headers, payload, timing, base_url):
+        yield {"candidates": [{"finishReason": "SAFETY", "content": {"parts": []}}]}
+
+    monkeypatch.setattr(G, "sse_json", always_empty)
+    with pytest.raises(ProviderError, match="SAFETY"):
+        asyncio.run(run())

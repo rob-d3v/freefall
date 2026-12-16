@@ -96,8 +96,10 @@ class GeminiProvider:
         self.timing = StreamTiming()
         payload = build_payload(messages, images, max_tokens, self.thinking)
         retried = False
+        roomier = False
         while True:
             yielded = False
+            got_text = False  # any text at all, blank included
             try:
                 async for ev in sse_json(
                     url, headers=headers, payload=payload, timing=self.timing, base_url=self.base_url
@@ -108,10 +110,13 @@ class GeminiProvider:
                         detail = redact_provider_text(str(err.get("message") or ""))[:200]
                         raise ProviderError(f"Gemini error: {status}" + (f": {detail}" if detail else ""))
                     for cand in ev.get("candidates", []):
+                        if cand.get("finishReason"):
+                            self.timing.finish_reason = cand["finishReason"]
                         for part in cand.get("content", {}).get("parts", []):
                             text = part.get("text")
                             if text and not part.get("thought"):
                                 self.timing.mark_token()
+                                got_text = True
                                 # Any output rules out retrying the first request.
                                 # Only a nonblank reply confirms the fallback.
                                 if not yielded:
@@ -121,6 +126,7 @@ class GeminiProvider:
                     if usage:
                         self.timing.input_tokens = usage.get("promptTokenCount")
                         self.timing.output_tokens = usage.get("candidatesTokenCount")
+                        self.timing.thought_tokens = usage.get("thoughtsTokenCount")
             except ProviderError as exc:
                 if not yielded and _drop_thinking_for_retry(payload, exc):
                     retried = True
@@ -129,6 +135,21 @@ class GeminiProvider:
                 raise
             if retried and yielded:
                 self.thinking = None
+            if not got_text:
+                # Nothing but thoughts (Gemini 4 counts them against
+                # maxOutputTokens: a busy screen, a game board, can spend the
+                # whole budget) or a block. Once more with room; then say why,
+                # instead of a silent empty turn.
+                why = self.timing.finish_reason or "no candidates"
+                if not roomier and why in ("MAX_TOKENS", "no candidates", "OTHER", "STOP"):
+                    roomier = True
+                    gen = payload["generationConfig"]
+                    gen["maxOutputTokens"] = max(int(gen.get("maxOutputTokens") or 0) * 4, 2400)
+                    self.timing = StreamTiming()
+                    continue
+                raise ProviderError(
+                    f"Gemini returned no text (finishReason {why}, thoughts {self.timing.thought_tokens})"
+                )
             self.timing.mark_done()
             return
 

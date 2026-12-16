@@ -120,6 +120,39 @@ ADDRESS_BAR_KEYS = (
 ADDRESS_BAR = {"role": "AXTextField", "subrole": "", "title": "browser address bar", "ancestor": "", "dialog": ""}
 
 
+# Tasks a single screenshot cannot call finished: an activity kept up for a
+# while ("jogue por 1 min", "watch for 30 s", "keep scrolling"). For these
+# the early step_done shortcut is off and a done before the asked time asks
+# the planner to keep going.
+_DURATION = re.compile(
+    r"\b(\d+(?:[.,]\d+)?)\s*(s|seg|segs|segundos?|sec|secs|seconds?|min|mins|minutos?|minutes?|h|hrs?|horas?|hours?)\b",
+    re.I,
+)
+_WORD_DURATION = re.compile(r"\b(?:por|durante|for)\s+(?:um|uma|1|a|one)\s+(minuto|minute|hora|hour)\b", re.I)
+_SUSTAINED = re.compile(
+    r"\b(jogue|joga|jogar|joguem|play|playing|keep|continue|continua|fique|fica|monitore|acompanhe|assista|watch|"
+    r"por\s+\d|durante|for\s+\d)\b",
+    re.I,
+)
+
+
+def task_seconds(task: str) -> float | None:
+    """Seconds the task asks for ("por 1min", "for 30 seconds"), else None."""
+    m = _DURATION.search(task or "")
+    if m:
+        n = float(m.group(1).replace(",", "."))
+        u = m.group(2).lower()
+        return n * (3600 if u.startswith(("h",)) else 60 if u.startswith("m") else 1)
+    m = _WORD_DURATION.search(task or "")
+    if m:
+        return 3600.0 if m.group(1).lower().startswith("h") else 60.0
+    return None
+
+
+def sustained_task(task: str) -> bool:
+    return task_seconds(task) is not None or bool(_SUSTAINED.search(task or ""))
+
+
 def is_browser(name: str | None) -> bool:
     n = (name or "").lower()
     return any(b in n for b in BROWSER_CLASSES)
@@ -1784,6 +1817,8 @@ class Brain:
             ttft_ms=ttft,
             input_tokens=getattr(pt, "input_tokens", None),
             output_tokens=getattr(pt, "output_tokens", None),
+            finish_reason=getattr(pt, "finish_reason", None),
+            thought_tokens=getattr(pt, "thought_tokens", None),
             repeated_chunks=guard.repeats,
             reordered_chunks=guard.reordered,
             restarts=guard.restarts,
@@ -2082,6 +2117,12 @@ class Brain:
     async def _run(self, task: str) -> RunResult:
         self.task = task
         start = self.clock.now()
+        if (need := task_seconds(task)) is not None and not self.cfg.dry_run:
+            # A timed activity needs a turn every few seconds of it.
+            turns = int(need / 3) + 5
+            if turns > self.cfg.max_turns:
+                self.cfg.max_turns = min(turns, 200)
+                self.print(f"timed task ({need:.0f} s): up to {self.cfg.max_turns} turns")
         if self.tasks.active() is None:
             if self.note_task_id is None:
                 self.tasks.add(task, activate=True)
@@ -2123,6 +2164,7 @@ class Brain:
                 and self.cfg.early_done_threshold is not None
                 and self.decider is not None
                 and not self.cfg.dry_run
+                and not sustained_task(self.task)
             ):
                 # Overlap: the planner starts on the same frame while step_done
                 # judges it; the planner's commands wait for the answer.
@@ -2224,6 +2266,16 @@ class Brain:
                     result.status, result.summary = "unverified", summary
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
                     break
+                need = task_seconds(self.task)
+                ran = self.clock.now() - start
+                if need is not None and ran < need * 0.9 and not self.cfg.dry_run and turn < self.cfg.max_turns:
+                    self.print(f"not done yet: {ran:.0f} s of the {need:.0f} s asked")
+                    self.feedback.append(
+                        f"Only {ran:.0f} seconds have passed of the {need:.0f} the user asked for. "
+                        "Keep doing the activity itself (e.g. make moves in the game), do not just wait; say done only after."
+                    )
+                    self._done_summary = None
+                    continue
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
                 result.verified_p = p
                 if self.cfg.verify_done and not self.cfg.dry_run and p is None:
