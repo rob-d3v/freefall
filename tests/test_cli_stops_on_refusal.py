@@ -10,6 +10,7 @@ import asyncio
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -134,11 +135,13 @@ def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s, pace_s=0.03
 # The Return keys the input monitor reports on each OS: Return and keypad
 # Enter (kVK_Return, kVK_ANSI_KeypadEnter) on a Mac, VK_RETURN (both Enter
 # keys) on Windows, which brain/loop.py's RETURN_KEYCODES picks by host.
-RETURN_KEYS = {"macos": [36, 76], "windows": [windows.VK_NAMES["return"]]}
+# On Linux the evdev codes KEY_ENTER and KEY_KPENTER.
+RETURN_KEYS = {"macos": [36, 76], "windows": [windows.VK_NAMES["return"]], "linux": [28, 96]}
 
 
 def test_the_brain_reads_the_return_keys_of_its_own_os():
-    assert RETURN_KEYCODES == frozenset(RETURN_KEYS["windows" if sys.platform == "win32" else "macos"])
+    host = "windows" if sys.platform == "win32" else "linux" if sys.platform.startswith("linux") else "macos"
+    assert RETURN_KEYCODES == frozenset(RETURN_KEYS[host])
 
 
 @pytest.mark.parametrize("clock", ["fine", "windows"])
@@ -188,7 +191,11 @@ def test_another_key_just_after_the_prompt_still_interrupts_the_line(delay_s):
     assert brain.takeovers == 1 and result.status == "stopped"
 
 
-def test_failed_cli_open_cannot_type_in_the_previous_app():
+def test_failed_cli_open_cannot_type_in_the_previous_app(monkeypatch):
+    # Linux opens apps itself (act/linux_open.py); the refusal is the Mac CLI's.
+    import freefall.act.executor as executor_module
+
+    monkeypatch.setattr(executor_module, "sys", SimpleNamespace(platform="darwin"))
     script = 'open "Example"\ntype "sample"\npress return\ndone "filled"\n'
     brain, provider, backend, _ = make(script, dry_run=False, max_turns=1, app_response_timeout_s=0.01)
     # The CLI's real open refusal, still with the recording DryRunBackend.

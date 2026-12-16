@@ -3,6 +3,8 @@
 Specs:
   local                          offline heuristics (default, no network)
   openai:gpt-6-luna              OpenAI Decisions API
+  gemini-decisions[:<model>]    Gemini Decisions API, gemini-decision-1
+                                 (default) or gemini-decision-2
   structured:<provider spec>     JSON answers from any provider, e.g.
                                  structured:openrouter:google/gemini-2.5-flash
   jev[:<model>]                  TypeSafe Jev (optional)
@@ -30,6 +32,8 @@ DECIDERS: dict[str, str] = {
     "openai": "openai_decisions",
     "openai-decisions": "openai_decisions",
     "decisions": "openai_decisions",
+    "gemini-decisions": "gemini_decisions",
+    "gemini-decision": "gemini_decisions",
     "structured": "structured",
     "jev": "jev",
     "typesafe": "jev",

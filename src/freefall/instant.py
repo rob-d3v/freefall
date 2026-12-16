@@ -17,6 +17,13 @@
     again | a little more      -> within 15 s of a scroll: the same scroll
                                   (a little more: half of it)
     another page | one more page -> the same scroll again within 15 s, else one page down
+    On Linux (Hyprland), English and Portuguese:
+    workspace 3 | go to workspace 3 | área de trabalho 3 | vai pro workspace 3
+                               -> hypr workspace 3
+    send to workspace 3 | manda pro workspace 3 -> hypr move-to 3
+    fullscreen | tela cheia    -> hypr fullscreen
+    float | flutuar            -> hypr float
+    focus chrome | foca no chrome | vai pro chrome -> hypr focus "chrome"
 
 A match becomes ordinary command lines. The session runs them through the
 safety gate and its mode (dry-run, background, drive) exactly like lines a
@@ -164,7 +171,7 @@ class InstantError(ValueError):
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str  # open | scroll | press | click | type | repeat
+    kind: str  # open | scroll | press | click | type | repeat | hypr
     text: str = ""  # open: the name; type: the text
     keys: tuple[str, ...] = ()
     dx: int = 0
@@ -173,6 +180,32 @@ class Intent:
     count: int = 1
     scale: float = 1.0  # repeat: 1 = again, 0.5 = a little more
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
+
+
+_WS = r"(?:workspace|área\s+de\s+trabalho|area\s+de\s+trabalho|desktop|ws)"
+_HYPR = [
+    (re.compile(rf"^(?:(?:go|switch)\s+to\s+|vai\s+(?:pro|para\s+o|pra)\s+|ir\s+para\s+(?:o|a)\s+)?{_WS}\s+(\d{{1,2}})$", re.I), "workspace"),
+    (re.compile(rf"^(?:send|move)\s+(?:this\s+|the\s+window\s+)?to\s+{_WS}\s+(\d{{1,2}})$|^(?:manda|move|joga)\s+(?:essa\s+janela\s+|isso\s+)?(?:pro|para\s+o|pra|para\s+a)\s+{_WS}\s+(\d{{1,2}})$", re.I), "move-to"),
+    (re.compile(r"^(?:toggle\s+)?full\s*screen$|^tela\s+cheia$", re.I), "fullscreen"),
+    (re.compile(r"^(?:toggle\s+)?float(?:ing)?$|^flutua(?:r|nte)?$", re.I), "float"),
+    (re.compile(r"^(?:focus|switch\s+to|foca\s+(?:no|na|em)|vai\s+(?:pro|pra|para\s+o|para\s+a))\s+([\w .-]{2,40})$", re.I), "focus"),
+]
+
+
+def _hypr_intent(s: str) -> "Intent | None":
+    for rx, action in _HYPR:
+        m = rx.match(s)
+        if m:
+            arg = next((g for g in m.groups() if g), "") if m.groups() else ""
+            if action == "focus" and (
+                re.fullmatch(_WS + r"\s*\d*", arg, re.I)
+                or len(arg.split()) > 3
+                or _TASKY.search(arg)
+                or re.search(r"\b(e|depois|então|entao|pra|para|com|no|na|em|de|do|da)\b", arg, re.I)
+            ):
+                return None  # a task with more steps: the model plans it
+            return Intent("hypr", text=action, keys=(arg.strip(),))
+    return None
 
 
 def _quoted(s: str) -> str | None:
@@ -226,6 +259,12 @@ def match(
         return None
     verb = verb_match.group(1).lower()
     rest = (verb_match.group(2) or "").strip()
+
+    if resolve_platform(platform) == "linux":
+        from . import hyprland
+
+        if hyprland.running() and (hy := _hypr_intent(s)) is not None:
+            return hy
 
     # Quoted words are text to act on, never a shortcut ("search 'undo'").
     if not any(q in s for q in "\"'“”‘«»"):
@@ -379,6 +418,9 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         if len(intent.text) > MAX_LINK_CHARS:
             raise InstantError(f"open address exceeds {MAX_LINK_CHARS} characters")
         return ["open " + quote(intent.text)]
+    if k == "hypr":
+        arg = intent.keys[0] if intent.keys else ""
+        return [f"hypr {intent.text}" + (f" {quote(arg)}" if arg else "")]
     if k == "click":
         if pointer is None:
             raise InstantError(

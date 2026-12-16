@@ -138,8 +138,46 @@ class MSSBackend:
         return downscale(img, max_edge)
 
 
+class GrimBackend:
+    """Hyprland and other wlroots compositors: `grim -o <monitor>` to PNG.
+
+    No portal dialog: grim uses the screencopy protocol, which Hyprland grants
+    to local clients. The cursor is left out (grim draws it only with -c)."""
+
+    name = "grim"
+
+    def __init__(self, shows_cursor: bool = False) -> None:
+        import shutil
+
+        if shutil.which("grim") is None:
+            raise CaptureError("grim is missing: install it (pacman -S grim)")
+        self.shows_cursor = shows_cursor
+
+    def grab(self, display: DisplayGeometry, max_edge: int) -> Image.Image:
+        import io
+        import subprocess
+
+        from .displays_hypr import monitor_name
+
+        args = ["grim", "-t", "ppm", "-o", monitor_name(display.display_id)]
+        if self.shows_cursor:
+            args.append("-c")
+        done = subprocess.run([*args, "-"], capture_output=True, timeout=10)
+        if done.returncode != 0:
+            raise CaptureError(f"grim failed: {done.stderr.decode(errors='replace').strip()[:200]}")
+        img = Image.open(io.BytesIO(done.stdout)).convert("RGB")
+        return downscale(img, max_edge)
+
+
 def make_backend(prefer: str = "auto", exclude_bundle_ids: list[str] | None = None):
     errors = []
+    if sys.platform.startswith("linux"):
+        if exclude_bundle_ids:
+            raise CaptureError("--exclude-app requires macOS. Hyprland captures the entire selected monitor.")
+        if prefer in ("auto", "grim"):
+            return GrimBackend()
+        if prefer in ("sck", "screencapturekit"):
+            raise CaptureError("sck is macOS-only; use --capture-backend grim on Linux")
     if sys.platform == "win32":
         if exclude_bundle_ids:
             raise CaptureError("--exclude-app requires macOS. Windows captures the entire selected display.")

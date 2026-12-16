@@ -54,6 +54,7 @@ terminal and a missing answer counts as "no".
 from __future__ import annotations
 
 import asyncio
+import os
 import math
 import re
 import time
@@ -828,6 +829,17 @@ class SafetyGate:
         return None
 
     def rule_check(self, cmd: Command, held: Iterable[str] = ()) -> Verdict | None:
+        if cmd.verb == "hypr":
+            from ..hyprland import check_action
+
+            action = check_action(cmd.args["action"])
+            if action == "deny":
+                return Verdict("deny", f"hypr {cmd.args['action']} is not allowed")
+            if action == "confirm":
+                return Verdict("confirm", f"{CLOSE_REASON}: hypr {cmd.args['action']}")
+            # Workspace, focus and layout changes move windows around but
+            # cannot send, delete or pay: no risk score needed.
+            return Verdict("allow", "window manager action")
         if cmd.verb in TEXT_VERBS:
             text = cmd.args["text"]
             v = self.text_rules(text)
@@ -1162,7 +1174,36 @@ class SafetyGate:
         return v
 
 
+def _desktop_dialog() -> str | None:
+    """zenity on a Linux desktop when FREEFALL_CONFIRM=desktop (an agent
+    started the run, so no terminal takes the answer): the user answers on
+    screen instead. Without it the terminal prompt runs as before."""
+    import shutil
+    import sys
+
+    if os.environ.get("FREEFALL_CONFIRM") != "desktop" or not sys.platform.startswith("linux"):
+        return None
+    if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+        return None
+    return shutil.which("zenity")
+
+
+async def desktop_confirm(zenity: str, cmd: Command, verdict: Verdict) -> bool:
+    text = f"Freefall quer executar:\n\n{describe_command(cmd)}\n\nMotivo: {verdict.reason}"
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            zenity, "--question", "--title=Freefall: confirmar", "--no-markup", "--width=420",
+            "--ok-label=Executar", "--cancel-label=Não", f"--text={text}", "--timeout=60",
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        )
+        return await proc.wait() == 0
+    except Exception:
+        return False
+
+
 async def terminal_confirm(cmd: Command, verdict: Verdict) -> bool:
+    if zenity := _desktop_dialog():
+        return await desktop_confirm(zenity, cmd, verdict)
     prompt = f"\n[confirm] {describe_command(cmd)}  ({verdict.reason}). Run it? [y/N] "
     try:
         async with asyncio.timeout(60):

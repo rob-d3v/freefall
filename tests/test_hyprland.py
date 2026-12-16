@@ -1,0 +1,104 @@
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from freefall import hyprland, instant
+from freefall.act import hyprland_input
+from freefall.capture import displays_hypr
+from freefall.commands import Command, parse_line
+from freefall.safety.gate import SafetyGate
+
+
+@pytest.fixture
+def hypr(monkeypatch):
+    calls = []
+    clients = [
+        {"address": "0x1", "class": "google-chrome", "title": "Inbox", "workspace": {"name": "2"}, "focusHistoryID": 1},
+        {"address": "0x2", "class": "Alacritty", "title": "chrome notes", "workspace": {"name": "1"}, "focusHistoryID": 0},
+    ]
+
+    def run(args, timeout=3.0):
+        calls.append(args)
+        if args[:2] == ["-j", "clients"]:
+            import json
+
+            return json.dumps(clients)
+        return "ok"
+
+    monkeypatch.setattr(hyprland, "_run", run)
+    monkeypatch.setattr(hyprland, "_LUA", None)
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "test")
+    return calls
+
+
+def test_lua_and_classic_dispatch(hypr, monkeypatch):
+    assert hyprland.lua_mode()
+    hyprland.run_action("workspace", "3")
+    assert hypr[-1] == ["dispatch", 'hl.dsp.focus({ workspace = "3", on_current_monitor = true })']
+    hyprland.move_cursor(10.4, 20.6)
+    assert hypr[-1] == ["dispatch", "hl.dsp.cursor.move({ x = 10, y = 21 })"]
+    monkeypatch.setattr(hyprland, "_LUA", False)
+    hyprland.run_action("move-to", "4")
+    assert hypr[-1] == ["dispatch", "movetoworkspace", "4"]
+    hyprland.move_cursor(1, 2)
+    assert hypr[-1] == ["dispatch", "movecursor", "1", "2"]
+
+
+def test_focus_prefers_class_then_title(hypr):
+    assert "google-chrome" in hyprland.run_action("focus", "chrome")
+    assert hypr[-1] == ["dispatch", 'hl.dsp.focus({ window = "address:0x1" })']
+    assert "Alacritty" in hyprland.run_action("focus", "notes")
+    with pytest.raises(hyprland.HyprlandError):
+        hyprland.run_action("focus", "nothing like this")
+
+
+def test_bad_arguments_and_unknown_actions(hypr):
+    for action, arg in (("workspace", "abc"), ("workspace", "0"), ("focus-dir", "x"), ("exec", "rm -rf ~")):
+        with pytest.raises(hyprland.HyprlandError):
+            hyprland.run_action(action, arg)
+
+
+def test_lua_strings_are_escaped():
+    assert hyprland._lua_str('a"b\\c') == '"a\\"b\\\\c"'
+
+
+def test_parse_hypr_lines():
+    cmd = parse_line('hypr workspace "3"')
+    assert isinstance(cmd, Command) and cmd.args == {"action": "workspace", "arg": "3"}
+    assert parse_line("hypr focus chrome").args == {"action": "focus", "arg": "chrome"}
+    assert parse_line("hypr exec kitty").reason.startswith("hypr needs an action")
+
+
+def test_gate_allows_layout_and_asks_before_close():
+    gate = SafetyGate(None)
+    assert gate.rule_check(parse_line("hypr workspace 2")).action == "allow"
+    assert gate.rule_check(parse_line("hypr close")).action == "confirm"
+
+
+def test_instant_portuguese_and_english(monkeypatch):
+    monkeypatch.setattr(hyprland, "running", lambda: True)
+    cases = {
+        "vai pro workspace 2": 'hypr workspace "2"',
+        "workspace 3": 'hypr workspace "3"',
+        "manda pro workspace 5": 'hypr move-to "5"',
+        "tela cheia": "hypr fullscreen",
+        "foca no chrome": 'hypr focus "chrome"',
+    }
+    for said, line in cases.items():
+        assert instant.plan(instant.match(said, platform="linux"), 100, 100) == [line]
+    assert instant.match("workspace 3", platform="macos") is None
+    assert instant.match("vai pro chrome e abre o gmail", platform="linux") is None
+
+
+def test_monitor_geometry_is_logical():
+    d = displays_hypr.geometry({"id": 1, "x": 2560, "y": 0, "width": 3840, "height": 2160, "scale": 2, "transform": 1})
+    assert (d.x, d.width_pt, d.height_pt, d.scale) == (2560, 1080, 1920, 2)
+
+
+def test_key_codes_cover_named_keys():
+    ecodes = SimpleNamespace(**{f"KEY_{k}": i for i, k in enumerate(
+        ["A", "Z", "0", "9", "F1", "F12", "ENTER", "LEFTMETA", "LEFTCTRL", "MINUS"])})
+    for name in ("a", "z", "0", "9", "f1", "f12", "return", "cmd", "control", "-"):
+        assert hyprland_input.key_name_to_code(name, ecodes) is not None, name
+    assert hyprland_input.key_name_to_code("/", ecodes) is None  # typed as text instead

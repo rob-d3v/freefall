@@ -65,6 +65,7 @@ VERBS = {
     "open",
     "ink",
     "copy",
+    "hypr",
 } | INK_VERBS
 VERB_ALIASES = {
     "doubleclick": "double",
@@ -85,7 +86,7 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy"} | ELEMENT_VERBS
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy", "hypr"} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Mouse drawing in one turn, enforced by the brain where lines run (not only
 # said in the prompt): at most this many strokes (a `drag` line, or a `hold
@@ -435,6 +436,17 @@ def parse_line(
             if error := link_error(text):
                 return bad(error)
         return Command(verb, {"text": text}, raw, index)
+
+    if verb == "hypr":
+        hm = re.match(r"([a-z-]+)\s*(.*)$", rest, re.S)
+        from .hyprland import ACTIONS
+
+        if not hm or hm.group(1) not in ACTIONS:
+            return None if verb_word[0].isupper() else bad(f"hypr needs an action: {', '.join(ACTIONS)}")
+        arg = _unquote(hm.group(2).strip())
+        if len(arg) > MAX_LABEL_CHARS or not arg.isprintable():
+            return bad("hypr argument too long or not printable")
+        return Command("hypr", {"action": hm.group(1), "arg": arg}, raw, index)
 
     tokens = [t for t in re.split(r"[\s,]+", rest) if t]
 

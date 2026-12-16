@@ -162,3 +162,11 @@ def _tests_do_not_depend_on_the_host(request: pytest.FixtureRequest, monkeypatch
     yield
     if problems:
         pytest.fail("this test depends on the OS it runs on:\n  " + "\n  ".join(sorted(set(problems))))
+
+
+@pytest.fixture(autouse=True)
+def _no_desktop_focus(monkeypatch):
+    """Tests never read the real Hyprland desktop's focus (AT-SPI)."""
+    import freefall.act.linux_focus as linux_focus
+
+    monkeypatch.setattr(linux_focus, "focused_element", lambda: None)

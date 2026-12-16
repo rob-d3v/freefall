@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Callable
@@ -48,6 +49,27 @@ class Executor:
         if cmd.verb in ELEMENT_VERBS:
             # Only a client that sent the element table can act on its ids.
             res.error = "element commands need a client with an element table"
+            return res
+        if cmd.verb == "hypr":
+            if self.live:
+                from .. import hyprland
+
+                try:
+                    res.opened_app = await asyncio.to_thread(hyprland.run_action, cmd.args["action"], cmd.args["arg"])
+                    res.injected = True
+                except Exception as exc:
+                    res.error = str(exc)
+            res.posted_t = self.clock.now()
+            return res
+        if cmd.verb == "open" and self.live and sys.platform.startswith("linux"):
+            from .linux_open import open_target
+
+            try:
+                res.opened_app = await asyncio.to_thread(open_target, cmd.args["text"])
+                res.injected = True
+            except Exception as exc:
+                res.error = str(exc)
+            res.posted_t = self.clock.now()
             return res
         if cmd.verb == "open" and self.live:
             # Opening apps and folders is done by the Freefall app client.

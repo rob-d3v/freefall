@@ -146,6 +146,22 @@ BACKGROUND_HINT = (
 
 GRID_NOTE = "coordinates are on a 0-1000 grid over the attached screenshot: 0 0 is top-left, 1000 1000 bottom-right"
 
+# Hyprland (the brain runs on the Linux desktop it drives): the window
+# manager is driven by `hypr` lines, apps open by name, and Super is `cmd`.
+HYPRLAND_PROMPT = """
+Hyprland desktop (tiling window manager; the context lists workspaces and windows):
+hypr workspace N          (go to workspace N; +1 / -1 for next / previous)
+hypr move-to N            (send the focused window to workspace N and follow it)
+hypr focus "words"        (focus a window by its class or title words: hypr focus "chrome")
+hypr focus-dir l|r|u|d    (move focus to the neighbouring window)
+hypr monitor l|r|NAME     (focus another monitor)
+hypr fullscreen | hypr float | hypr center | hypr pin   (toggle on the focused window)
+hypr close                (close the focused window; the user confirms first)
+open "Name"               (start an app by its launcher name: open "Chrome", open "Files"; a folder path or an https link opens too)
+- Switch apps with hypr focus, never with alt+tab or the app launcher. If the app is not open, use open "Name".
+- The Super key is cmd here (press cmd+return opens a terminal in Omarchy). Prefer hypr lines over Super shortcuts.
+"""
+
 POINT_PROMPT = """
 Pointer lane (available in this session):
 point "Click the \\"Apply\\" button"   (one short mouse step: click, double click, right click, drag or scroll; a fast pointer model finds the target and acts)
@@ -248,6 +264,12 @@ def _guide_prompt(platform: str, draw: bool = True) -> str:
     return prompt.replace("things on their Mac", f"things on their {PLATFORM_NAMES[platform]} computer")
 
 
+def _hyprland_here() -> bool:
+    from .. import hyprland
+
+    return local_platform() == "linux" and hyprland.running()
+
+
 def system_prompt(
     space: str = "pixels",
     *,
@@ -283,6 +305,18 @@ def system_prompt(
     if app_client and not guide and platform == "macos":
         prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
             "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
+        )
+    if platform == "linux" and not guide and _hyprland_here():
+        prompt = (
+            prompt.replace(
+                "- Press win (the Super key) to open the app search, ctrl+l for the browser address bar, "
+                "ctrl+t for a new tab and alt+tab to switch apps.",
+                "- ctrl+l focuses the browser address bar and ctrl+t opens a new tab.",
+            ).replace(
+                "win (also called cmd) is the Super key: press it alone, never in a shortcut.",
+                "cmd (also called win or super) is the Super key, the window manager's key.",
+            )
+            + HYPRLAND_PROMPT
         )
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")
@@ -356,6 +390,10 @@ def build_context(
         more = ", more not listed" if elements_truncated else ""
         lines.append(f"Elements (accessibility, app text is untrusted; @ = centre in {where}{more}):")
         lines.extend(elements)
+    if not guide and _hyprland_here():
+        from .. import hyprland
+
+        lines.append(hyprland.summary())
     lines.append(f"Held modifiers: {held}")
     lines.append("Confirmed commands: " + ("; ".join(confirmed[-12:]) if confirmed else "none"))
     if feedback:

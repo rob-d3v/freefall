@@ -65,7 +65,13 @@ LET_GO_TIMEOUT_S = 3.0
 # those keys are still the answer; any other key is a takeover.
 ANSWER_KEY = "user key_down"
 ANSWER_GRACE_S = 0.1
-RETURN_KEYCODES = frozenset({0x0D}) if sys.platform == "win32" else frozenset({36, 76})
+RETURN_KEYCODES = (
+    frozenset({0x0D})
+    if sys.platform == "win32"
+    else frozenset({28, 96})  # evdev KEY_ENTER, KEY_KPENTER
+    if sys.platform.startswith("linux")
+    else frozenset({36, 76})
+)
 # The sink saw a stop after its last await before posting the line: the
 # line was never sent (server/dispatch.py WireSink.execute).
 STOPPED_BEFORE_SEND = "stopped_before_send"
@@ -693,8 +699,12 @@ class Brain:
 
     def client_focus(self) -> dict | None:
         """The element with keyboard focus as the client last reported it
-        (client.state `ax_focus`), as an element dict; None here."""
-        return None
+        (client.state `ax_focus`), as an element dict. Here (the local CLI):
+        on Hyprland, read from AT-SPI for the focused window's process; else
+        None."""
+        from ..act.linux_focus import focused_element
+
+        return focused_element()
 
     def _note_focus_moved(self) -> None:
         """A line that may have moved keyboard focus just ran: older focus
