@@ -193,3 +193,40 @@ def test_gemini_empty_reply_retries_then_explains(monkeypatch):
     monkeypatch.setattr(G, "sse_json", always_empty)
     with pytest.raises(ProviderError, match="SAFETY"):
         asyncio.run(run())
+
+
+def test_answer_then_done_ends_without_more_turns(monkeypatch):
+    from brain_host import as_brain_host
+    from test_coordinates import run_brain
+
+    as_brain_host(monkeypatch, "macos")
+
+    brain, provider, result = run_brain(1280, 831, ['answer "Mínima 17 °C, máxima 24 °C"\ndone "Informei."\n'] * 3)
+    assert result.status == "done"
+    assert len(provider.calls) == 1
+    assert brain.said == ["Mínima 17 °C, máxima 24 °C"]
+
+
+def test_doctor_on_linux_names_linux_fixes(monkeypatch):
+    from freefall import cli
+    from freefall.config import Config
+
+    monkeypatch.setattr(cli.sys, "platform", "linux")
+    perms = [("Hyprland", "ok (Lua config)", ""), ("wtype", "MISSING", ""), ("Microphone", "unknown", "")]
+    fixes = cli.doctor_fixes(perms, {"gemini"}, set(), Config())
+    assert any("wtype" in f for f in fixes)
+    assert not any("System Settings" in f for f in fixes)
+
+
+def test_conversation_keeps_the_answer_not_the_verifier(tmp_path, monkeypatch):
+    import json
+    from freefall import cli
+
+    p = tmp_path / "c.jsonl"
+    monkeypatch.setenv("FREEFALL_CONVERSA", str(p))
+    r = SimpleNamespace(status="done", summary="verified complete by step_done (p=0.88)", error=None)
+    cli._conversa_save("joga mahjong", r)
+    cli._conversa_save("e a máxima?", SimpleNamespace(status="done", summary="Informei.", error=None), "24 °C")
+    rows = [json.loads(l) for l in p.read_text().splitlines()]
+    assert "step_done" not in json.dumps(rows)
+    assert "24 °C" in json.dumps(rows, ensure_ascii=False)

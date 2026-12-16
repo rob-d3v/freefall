@@ -164,9 +164,61 @@ def _perm_checks_macos() -> list[tuple[str, str, str]]:
     return rows
 
 
+def _perm_checks_linux() -> list[tuple[str, str, str]]:
+    """What the Hyprland backend needs, in its own words (no macOS panes)."""
+    import glob
+    import shutil
+    import subprocess
+
+    from . import hyprland
+
+    rows = []
+    if hyprland.running():
+        rows.append(("Hyprland", "ok" + (" (Lua config)" if hyprland.lua_mode() else ""), "windows, workspaces, pointer"))
+    else:
+        rows.append(("Hyprland", "MISSING", "windows, workspaces, pointer"))
+    for tool, why in (("grim", "capture"), ("wtype", "typing text with accents"), ("zenity", "the confirmation window")):
+        rows.append((tool, "ok" if shutil.which(tool) else "MISSING", why))
+    try:
+        import evdev  # noqa: F401
+
+        ev = "ok"
+    except Exception:
+        ev = "MISSING"
+    rows.append(("python-evdev", ev, "--live clicks and keys"))
+    rows.append(("/dev/uinput", "ok" if os.access("/dev/uinput", os.W_OK) else "MISSING", "--live clicks and keys"))
+    events = glob.glob("/dev/input/event*")
+    readable = any(os.access(e, os.R_OK) for e in events)
+    rows.append(("Input devices", "ok" if readable else "MISSING", "Esc twice (the stop key), pause when you touch"))
+    try:
+        r = subprocess.run(
+            ["/usr/bin/python3", "-c", "import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi"],
+            capture_output=True, timeout=5,
+        )
+        at = "ok" if r.returncode == 0 else "MISSING"
+    except Exception:
+        at = "MISSING"
+    rows.append(("AT-SPI", at, "which field has focus (fewer confirmations)"))
+    return rows
+
+
+LINUX_FIXES = {
+    "Hyprland": "Freefall here drives Hyprland; start it from a Hyprland session (HYPRLAND_INSTANCE_SIGNATURE must be set).",
+    "grim": "Install grim so Freefall can see the screen: sudo pacman -S grim",
+    "wtype": "Install wtype so Freefall can type text: sudo pacman -S wtype",
+    "zenity": "Install zenity for the confirmation window: sudo pacman -S zenity",
+    "python-evdev": "Install the Hyprland extra: uv pip install -e '.[hyprland]' (or the skill's instalar.sh).",
+    "/dev/uinput": "Add yourself to the input group (sudo usermod -aG input $USER) and log in again.",
+    "Input devices": "Add yourself to the input group (sudo usermod -aG input $USER) and log in again; without it Esc twice cannot stop Freefall.",
+    "AT-SPI": "Install python-gobject and at-spi2-core so Freefall knows which field has focus: sudo pacman -S python-gobject at-spi2-core",
+}
+
+
 def _perm_checks() -> list[tuple[str, str, str]]:
     if sys.platform == "win32":
         return _perm_checks_windows()
+    if sys.platform.startswith("linux"):
+        return _perm_checks_linux()
     return _perm_checks_macos()
 
 
@@ -413,7 +465,12 @@ def doctor_fixes(
                     "System Settings > Privacy & Security > Microphone, then restart the app."
                 )
             continue
-        if status == "ok" or name not in PERM_PANES:
+        if status.startswith("ok"):
+            continue
+        if name in LINUX_FIXES and sys.platform.startswith("linux"):
+            fixes.append(LINUX_FIXES[name])
+            continue
+        if name not in PERM_PANES:
             continue
         pane, label, effect = PERM_PANES[name]
         fixes.append(
@@ -537,7 +594,7 @@ def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
         missing = key is not None and cfg.api_key(key) is None
         line = f"{cfg.stt}, audio is {where}{lang}" + (" (key missing)" if missing else "")
         fix = None
-        if missing:
+        if missing and not sys.platform.startswith("linux"):
             fix = (
                 f"Voice uses {cfg.stt}, which needs {KEY_ENV_FOR.get(key, 'a ' + key + ' key')}. Set it, or keep "
                 "the voice on this Mac with a local Whisper server: --stt whisper-local (README: Voice that stays on your Mac)."
@@ -671,7 +728,7 @@ def cmd_doctor(args) -> int:
     print(f"Voice (speech-to-text): {voice_line}")
     plan_line, plan_fix = chatgpt_plan_check(cfg)
     print(f"ChatGPT plan: {plan_line}")
-    print("Agent CLIs signed in on this Mac (their own status command only):")
+    print("Agent CLIs signed in on this computer (their own status command only):")
     for line in agent_accounts_check():
         print(f"  {line}")
     keys = {v for v in KEY_ENV_FOR if cfg.api_key(v)}
@@ -720,11 +777,17 @@ def _conversa_load() -> list[tuple[str, str, bool]]:
     return rows
 
 
-def _conversa_save(task_text: str, result) -> None:
+def _conversa_save(task_text: str, result, said: str = "") -> None:
+    """What the next request should know: how it ended, and the answer or the
+    model's own words (never the verifier's "verified complete by step_done")."""
     p = _conversa_path()
     if p is None:
         return
-    outcome = f"{result.status}" + (f": {result.summary}" if result.summary else "") + (f" [{result.error}]" if result.error else "")
+    summary = result.summary or ""
+    if summary.startswith("verified complete by step_done"):
+        summary = ""
+    words = said or summary
+    outcome = f"{result.status}" + (f": {words}" if words else "") + (f" [{result.error}]" if result.error else "")
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         with p.open("a", encoding="utf-8") as f:
@@ -988,7 +1051,7 @@ async def _run_async(args, cfg: Config) -> int:
     )
     print(f"log: {tele.path}")
     tele.close()
-    _conversa_save(task_text, result)
+    _conversa_save(task_text, result, brain.said[-1] if brain.said else "")
     tasks.close()
     ok = {"done", "asked", "max_turns"} | ({"unverified"} if not live else set())  # dry-run cannot verify
     return 0 if result.status in ok else 1
