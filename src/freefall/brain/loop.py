@@ -65,6 +65,10 @@ LET_GO_TIMEOUT_S = 3.0
 # those keys are still the answer; any other key is a takeover.
 ANSWER_KEY = "user key_down"
 ANSWER_GRACE_S = 0.1
+# The desktop confirmation (FREEFALL_CONFIRM=desktop: a zenity window) is
+# answered with the mouse: reaching for its button, clicking it, and the hand
+# coming back to rest are the answer, not a takeover. Esc twice still stops.
+DIALOG_GRACE_S = 1.5
 RETURN_KEYCODES = (
     frozenset({0x0D})
     if sys.platform == "win32"
@@ -100,6 +104,25 @@ RETARGET_POLL_S = 0.05
 # submits the field's form or does nothing; it presses no button).
 # "field" and "combobox": the roles the Rust clients (Windows, Linux) report.
 TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox"}
+
+
+# Shortcuts that put keyboard focus in a browser's address bar (Linux only:
+# AT-SPI cannot name Chrome's focus unless Chrome runs with accessibility on,
+# so without this every search typed after Ctrl+T asks). The bar is a text
+# field: what is typed there navigates or searches, it sends nothing.
+BROWSER_CLASSES = ("chrome", "chromium", "firefox", "brave", "vivaldi", "zen", "librewolf", "edge")
+ADDRESS_BAR_KEYS = (
+    frozenset({"ctrl", "t"}), frozenset({"control", "t"}),
+    frozenset({"ctrl", "l"}), frozenset({"control", "l"}),
+    frozenset({"alt", "d"}), frozenset({"option", "d"}),
+    frozenset({"f6"}),
+)
+ADDRESS_BAR = {"role": "AXTextField", "subrole": "", "title": "browser address bar", "ancestor": "", "dialog": ""}
+
+
+def is_browser(name: str | None) -> bool:
+    n = (name or "").lower()
+    return any(b in n for b in BROWSER_CLASSES)
 
 
 def moves_focus(cmd: Command) -> bool:
@@ -326,6 +349,7 @@ class Brain:
         self._pointer_at: tuple[int, int] | None = None
         self._focus: dict | None = None  # planned keyboard focus, None = unknown
         self._client_stale = False  # a line planned this turn moves focus: the client's report is old
+        self._planned_window = ""  # the window a `hypr focus` planned this turn brings forward
         self._planned_held: set[str] = set()  # keys held once the planned lines have run
         self._hold_points: dict[int, tuple[int, int] | None] = {}  # id(hold mouse line) -> where it presses
         self._held_at: tuple[int, int] | None = None  # where the held mouse button went down
@@ -409,6 +433,15 @@ class Brain:
         if self.telemetry:
             self.telemetry.event(type_, **fields)
 
+    def _answers_dialog(self, at: float) -> bool:
+        """Input at `at` went to the desktop confirmation window: while it is
+        open, or up to DIALOG_GRACE_S after it closed."""
+        from ..safety.gate import _desktop_dialog
+
+        if self.cfg.app_client or not _desktop_dialog() or at < self._asked_t:
+            return False
+        return self._answering or at - self._answered_t < DIALOG_GRACE_S
+
     def _answers_prompt(self, keycode: int | None, at: float) -> bool:
         """Was a key pressed at `at` (time.monotonic, on the monitor's
         thread) part of the answer to a terminal confirmation? The loop may
@@ -430,7 +463,11 @@ class Brain:
     def interrupt(self, reason: str = "user input", keycode: int | None = None, at: float | None = None) -> None:
         """Called from the input monitor (on the loop) when the user takes
         over. `at`: time.monotonic when the key was pressed (None: now)."""
-        if reason == ANSWER_KEY and self._answers_prompt(keycode, time.monotonic() if at is None else at):
+        when = time.monotonic() if at is None else at
+        if reason.startswith("user") and self._answers_dialog(when):
+            self._log("interrupt_ignored", reason=reason)
+            return
+        if reason == ANSWER_KEY and self._answers_prompt(keycode, when):
             # The user is typing the answer to a terminal confirmation (y,
             # Return), or its Return arrived late: not a takeover. The kill
             # switch (Esc twice) and a mouse takeover still stop the line.
@@ -706,6 +743,20 @@ class Brain:
 
         return focused_element()
 
+    def _in_browser(self) -> bool:
+        """The keys of the line being planned go to a browser: a `hypr focus`
+        planned this turn named one, or (none planned) one is in front."""
+        planned = getattr(self, "_planned_window", None)
+        if planned:
+            return is_browser(planned)
+        try:
+            from .. import hyprland
+
+            w = hyprland.active_window() if hyprland.running() else None
+        except Exception:
+            w = None
+        return bool(w) and is_browser(w.get("class"))
+
     def _note_focus_moved(self) -> None:
         """A line that may have moved keyboard focus just ran: older focus
         reports from the client no longer count."""
@@ -770,9 +821,13 @@ class Brain:
             self._planned_held.clear()
         elif v == "release":
             self._planned_held.discard(a["key"])
+        if v == "hypr" and a.get("action") == "focus":
+            self._planned_window = a.get("arg") or ""
         if moves_focus(cmd):
             self._client_stale = True
-            if v in ("el_type", "type") and leaves_field_at(a["text"]) >= 0:
+            if v == "press" and sys.platform.startswith("linux") and frozenset(k.lower() for k in a["keys"]) in ADDRESS_BAR_KEYS and self._in_browser():
+                self._focus = dict(ADDRESS_BAR)
+            elif v in ("el_type", "type") and leaves_field_at(a["text"]) >= 0:
                 # A typed Tab, backtab or Escape (any control character but a
                 # line break) can move focus to a control the brain cannot
                 # name: the next Space, Return or spaced text asks.
@@ -1502,6 +1557,7 @@ class Brain:
         # A new turn: lines that move focus have run, and client_focus() reads
         # their time against the client's reports instead.
         self._client_stale = False
+        self._planned_window = ""
         self._planned_held = set(self.gate.held)
         table = self.table
         request_t = self.clock.now()

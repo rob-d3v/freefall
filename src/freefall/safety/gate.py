@@ -1188,17 +1188,51 @@ def _desktop_dialog() -> str | None:
     return shutil.which("zenity")
 
 
+_REASONS_PT = (
+    (re.compile(r"^the focused element is unknown"), "não sei em que campo o cursor está (pode ser um botão)"),
+    (re.compile(r"^risk ([\d.]+) >= ([\d.]+)"), r"risco \1 (acima de \2)"),
+    (re.compile(r"^no usable risk score"), "não consegui avaliar o risco"),
+    (re.compile(r"close", re.I), "fecha uma janela"),
+)
+
+
+def reason_pt(reason: str) -> str:
+    for rx, pt in _REASONS_PT:
+        if rx.search(reason or ""):
+            return rx.sub(pt, reason, count=1) if "\\" in pt else pt
+    return reason
+
+
 async def desktop_confirm(zenity: str, cmd: Command, verdict: Verdict) -> bool:
-    text = f"Freefall quer executar:\n\n{describe_command(cmd)}\n\nMotivo: {verdict.reason}"
+    text = f"O Freefall quer executar:\n\n{describe_command(cmd)}\n\nMotivo: {reason_pt(verdict.reason)}"
+    # The dialog takes keyboard focus; on a yes the window that had it gets it
+    # back before the line runs, or the keys would go nowhere.
+    before = None
+    try:
+        from .. import hyprland
+
+        if hyprland.running():
+            before = (hyprland.active_window() or {}).get("address")
+    except Exception:
+        before = None
     try:
         proc = await asyncio.create_subprocess_exec(
             zenity, "--question", "--title=Freefall: confirmar", "--no-markup", "--width=420",
             "--ok-label=Executar", "--cancel-label=Não", f"--text={text}", "--timeout=60",
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
         )
-        return await proc.wait() == 0
+        ok = await proc.wait() == 0
     except Exception:
         return False
+    if ok and before:
+        try:
+            from .. import hyprland
+
+            await asyncio.to_thread(hyprland.run_action, "focus", f"address:{before}")
+            await asyncio.sleep(0.15)
+        except Exception:
+            pass
+    return ok
 
 
 async def terminal_confirm(cmd: Command, verdict: Verdict) -> bool:

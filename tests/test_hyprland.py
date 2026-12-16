@@ -119,3 +119,33 @@ def test_grim_follows_the_focused_monitor(monkeypatch):
     grim.follow_focus = True
     monkeypatch.setattr(displays_hypr, "focused_display", lambda: (_ for _ in ()).throw(RuntimeError("gone")))
     assert grim.follow(start) == start
+
+
+def test_address_bar_after_ctrl_t_in_browser():
+    from freefall.brain import loop as L
+    assert L.is_browser("google-chrome") and L.is_browser("Chromium") and not L.is_browser("kitty")
+    assert frozenset({"ctrl", "t"}) in L.ADDRESS_BAR_KEYS and frozenset({"ctrl", "w"}) not in L.ADDRESS_BAR_KEYS
+    assert L.ADDRESS_BAR["role"] in L.TEXT_ROLES
+
+
+def test_reason_pt():
+    from freefall.safety.gate import reason_pt
+    assert reason_pt("the focused element is unknown").startswith("não sei")
+    assert reason_pt("risk 0.81 >= 0.5") == "risco 0.81 (acima de 0.5)"
+    assert reason_pt("something else") == "something else"
+
+
+def test_dialog_input_is_the_answer(monkeypatch):
+    import time
+    from types import SimpleNamespace
+    from freefall.brain import loop as L
+    monkeypatch.setattr("freefall.safety.gate._desktop_dialog", lambda: "/usr/bin/zenity")
+    b = SimpleNamespace(cfg=SimpleNamespace(app_client=False), _asked_t=10.0, _answered_t=float("-inf"), _answering=True)
+    f = L.Brain._answers_dialog if hasattr(L, "Brain") else None
+    assert f is not None
+    assert f(b, 11.0)
+    b._answering = False; b._answered_t = 12.0
+    assert f(b, 13.0) and not f(b, 14.0) and not f(b, 9.0)
+    monkeypatch.setattr("freefall.safety.gate._desktop_dialog", lambda: None)
+    b._answering = True
+    assert not f(b, 11.0)

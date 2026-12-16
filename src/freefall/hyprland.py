@@ -196,7 +196,7 @@ def run_action(action: str, arg: str = "") -> str:
                 dispatch("movetoworkspace", arg)
         return f"{action} {arg}"
     if action == "focus":
-        win = find_window(arg)
+        win = next((w for w in windows() if w.get("address") == arg[8:]), None) if arg.startswith("address:") else find_window(arg)
         if win is None:
             raise HyprlandError(f"no window matches {arg!r}")
         if lua:

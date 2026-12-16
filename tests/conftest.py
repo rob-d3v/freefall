@@ -170,3 +170,7 @@ def _no_desktop_focus(monkeypatch):
     import freefall.act.linux_focus as linux_focus
 
     monkeypatch.setattr(linux_focus, "focused_element", lambda: None)
+    # Nor which window is in front (the address-bar rule asks hyprctl).
+    import freefall.hyprland as hyprland
+
+    monkeypatch.setattr(hyprland, "running", lambda: False)
