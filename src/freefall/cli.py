@@ -699,6 +699,40 @@ def cmd_doctor(args) -> int:
 
 
 # ------------------------------------------------------------------------- run
+def _conversa_path():
+    p = os.environ.get("FREEFALL_CONVERSA", "").strip()
+    return Path(p).expanduser() if p else None
+
+
+def _conversa_load() -> list[tuple[str, str, bool]]:
+    """(request, result, from_user) rows of the conversation file; [] when
+    there is none or it cannot be read."""
+    p = _conversa_path()
+    if p is None or not p.is_file():
+        return []
+    rows = []
+    try:
+        for line in p.read_text(encoding="utf-8").splitlines()[-6:]:
+            d = json.loads(line)
+            rows.append((str(d.get("q", ""))[:300], str(d.get("a", ""))[:400], True))
+    except (OSError, ValueError):
+        return []
+    return rows
+
+
+def _conversa_save(task_text: str, result) -> None:
+    p = _conversa_path()
+    if p is None:
+        return
+    outcome = f"{result.status}" + (f": {result.summary}" if result.summary else "") + (f" [{result.error}]" if result.error else "")
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"q": task_text[:300], "a": outcome[:400]}, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
 def watch_user_input(brain, executor, loop):
     """Connect the CLI input monitor to the brain. Returns the monitor's
     on_user_input hook: each event goes to brain.interrupt on the loop. A
@@ -840,6 +874,17 @@ async def _run_async(args, cfg: Config) -> int:
         ),
     )
 
+    # A conversation (FREEFALL_CONVERSA=<file.jsonl>): the earlier requests of
+    # it and how they ended go to the planner as the app's history does, so
+    # "agora abre o segundo" knows what came before. Untrusted context only.
+    conversa = _conversa_load()
+    if conversa:
+        from .server.session import history_hint
+
+        hint = history_hint(conversa)
+        brain.hints.append(hint)
+        brain.private_hints.append(hint)
+
     monitor = None
     if not args.no_tap:
         from .act.interrupt import UserInputMonitor
@@ -943,6 +988,7 @@ async def _run_async(args, cfg: Config) -> int:
     )
     print(f"log: {tele.path}")
     tele.close()
+    _conversa_save(task_text, result)
     tasks.close()
     ok = {"done", "asked", "max_turns"} | ({"unverified"} if not live else set())  # dry-run cannot verify
     return 0 if result.status in ok else 1
