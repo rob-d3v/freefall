@@ -750,8 +750,14 @@ class SafetyGate:
         confirmations: bool = True,
         platform: str | None = None,
         fast_path: bool = True,
+        trust: Sequence[str] | None = None,
     ):
         self.fast_path = fast_path
+        # Trust level between asking and --no-confirm: windows whose class or
+        # title holds one of these words (a site's name shows in a browser's
+        # title) skip the OK for text typed with a space when only the focus
+        # is unknown. Risky names, scores, closes and Return still ask.
+        self.trust = tuple(t.lower() for t in (trust if trust is not None else _trust_from_env()) if t.strip())
         # The client's OS (session.create); None: the brain's own OS.
         self.platform = resolve_platform(platform)
         self.decider = decider
@@ -1122,6 +1128,8 @@ class SafetyGate:
             v = Verdict(
                 "confirm", "a key or mouse button is held (fast path withdrawn)", None, v.decision_ms, v.backend
             )
+        if v.action == "confirm" and self.trusted_unknown(cmd, v):
+            return Verdict("allow", v.reason + " (trusted window)", v.risk, v.decision_ms, v.backend)
         if v.action == "confirm" and not self.confirmations:
             closes = self.closes(cmd)
             if closes:
@@ -1129,6 +1137,23 @@ class SafetyGate:
                 return Verdict("confirm", closes, v.risk, v.decision_ms, v.backend)
             return Verdict("allow", v.reason + " (confirmations off)", v.risk, v.decision_ms, v.backend)
         return v
+
+    def trusted_unknown(self, cmd: Command, v: Verdict) -> bool:
+        """Spaced text (no line break, no control character) whose only
+        reason to ask is the unknown focus, in a window the user trusts."""
+        if not self.trust or cmd.verb not in TEXT_VERBS or not v.reason.startswith("the focused element is unknown"):
+            return False
+        text = cmd.args["text"]
+        if has_line_break(text) or leaves_field_at(text) >= 0 or self.closes(cmd) or self.chords():
+            return False
+        try:
+            from .. import hyprland
+
+            w = hyprland.active_window() if hyprland.running() else None
+        except Exception:
+            return False
+        seen = f"{(w or {}).get('class', '')} {(w or {}).get('title', '')}".lower()
+        return any(t in seen for t in self.trust)
 
     def line_check(self, cmd: Command) -> Verdict | None:
         """On a Return, the deny and agent rules on the whole line typed since
@@ -1208,6 +1233,11 @@ class SafetyGate:
                     self.held.discard(cmd.args["key"])
             self.track_line(cmd)
         return v
+
+
+def _trust_from_env() -> list[str]:
+    """FREEFALL_CONFIAR="firevision,gmail": words of trusted window titles."""
+    return [t for t in os.environ.get("FREEFALL_CONFIAR", "").split(",") if t.strip()]
 
 
 def _desktop_dialog() -> str | None:
