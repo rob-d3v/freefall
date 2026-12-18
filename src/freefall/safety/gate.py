@@ -736,6 +736,12 @@ def risk_answer(answers, name: str) -> Answer | None:
     return None
 
 
+def _x11_virtual() -> bool:
+    from .. import x11
+
+    return x11.active()
+
+
 class SafetyGate:
     def __init__(
         self,
@@ -1081,7 +1087,17 @@ class SafetyGate:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
             score, ms, backend = await self.risk(cmd, frame, context, under, targets)
             floor = self.floor(cmd, under, targets)
-            if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
+            if (
+                not floor
+                and presses_focus(cmd)
+                and not command_element(cmd)
+                and not targets
+                and not under
+                and not _x11_virtual()
+            ):
+                # Xvfb has no accessibility tree: the focus is always unknown there, so a
+                # Return would be denied even in a plain address bar (--fora). The risk
+                # score and the named-target floors still apply.
                 floor = "the focused element is unknown"
             if not floor and cmd.verb in TEXT_VERBS and _tab_then_press(cmd.args["text"]):
                 # Tab moves focus mid-text; the space or line break after it
@@ -1132,8 +1148,9 @@ class SafetyGate:
             return Verdict("allow", v.reason + " (trusted window)", v.risk, v.decision_ms, v.backend)
         if v.action == "confirm" and not self.confirmations:
             closes = self.closes(cmd)
-            if closes:
-                # Quit and close shortcuts ask even with confirmations off.
+            if closes and not _x11_virtual():
+                # Quit and close shortcuts ask even with confirmations off. Not on the
+                # virtual X screen (--fora-missao): they only reach what the agent opened there.
                 return Verdict("confirm", closes, v.risk, v.decision_ms, v.backend)
             return Verdict("allow", v.reason + " (confirmations off)", v.risk, v.decision_ms, v.backend)
         return v
