@@ -42,7 +42,7 @@ from ..commands import (
 from ..decide import base as dq
 from ..decide.base import Decider
 from ..open_links import SCHEME
-from ..providers.base import Message, Provider, unreadable_reply
+from ..providers.base import Message, Provider, provider_switched, unreadable_reply
 from ..redact import error_text
 from ..safety.gate import AX_FOCUS_FAILED, FOCUS_KEYS, MODIFIER_KEYS, SafetyGate, Verdict, leaves_field_at
 from ..safety.acting import acting
@@ -390,6 +390,12 @@ class Brain:
     # in its own _dispatch.
     stops_on_refused_line = True
 
+    @property
+    def space(self) -> str:
+        """The coordinate space of the planner in use. Read each turn: a
+        fallback chain (providers/fallback.py) can change planner mid-run."""
+        return coordinate_space(self.provider, self._space_override)
+
     def __init__(
         self,
         *,
@@ -460,7 +466,7 @@ class Brain:
         self._moving_back = False  # the let-go move back is out and has not finished
         self.decider = decider
         self.ring = ring
-        self.space = coordinate_space(provider, (config or BrainConfig()).coordinate_space)
+        self._space_override = (config or BrainConfig()).coordinate_space
         self.executor = executor
         self.gate = gate
         self.clock = clock
@@ -2270,6 +2276,7 @@ class Brain:
         result = RunResult("max_turns")
         turn = 0
         reread = False  # this turn was already planned again after an unreadable reply (#1060)
+        switched = 0  # turns planned again after a fallback chain changed planner
         while turn < self.cfg.max_turns:
             if self.killswitch.stopped:
                 result.status = "stopped"
@@ -2338,6 +2345,21 @@ class Brain:
             try:
                 n, stopped = await turn_task
             except Exception as exc:
+                if (
+                    self._model_failed
+                    and provider_switched(exc)
+                    and switched < 4
+                    and self._turn_commands == 0
+                    and not self.killswitch.stopped
+                ):
+                    # A fallback chain moved to a planner that points in
+                    # another coordinate space before any line of this turn:
+                    # plan it again with the prompt for that planner.
+                    switched += 1
+                    self.print(f"{error_text(exc, limit=200)}")
+                    self._log("turn_retry", turn=turn, error=error_text(exc, limit=500))
+                    turn -= 1
+                    continue
                 unreadable = self._model_failed and unreadable_reply(exc)
                 if unreadable and not reread and self._turn_commands == 0 and not self.killswitch.stopped:
                     # Public #1060: the model server could not read the

@@ -72,27 +72,51 @@ def find_app(name: str) -> str | None:
     return None
 
 
+def _x11_env() -> dict[str, str] | None:
+    """X11 mode (freefall/x11.py): the app must open on the virtual X screen,
+    so the Wayland and Hyprland variables of the user's session are dropped."""
+    from .. import x11
+
+    if not x11.active():
+        return None
+    env = {k: v for k, v in os.environ.items() if k not in {"WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"}}
+    env.update(GDK_BACKEND="x11", QT_QPA_PLATFORM="xcb", ELECTRON_OZONE_PLATFORM_HINT="x11")
+    return env
+
+
 def _spawn(args: list[str]) -> None:
     subprocess.Popen(
-        args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True
+        args,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+        env=_x11_env(),
     )
 
 
 def open_target(text: str) -> str:
     text = text.strip()
+    x11_mode = _x11_env() is not None
+    if SCHEME.match(text) and x11_mode:
+        # xdg-open hands a link to the browser already running on the
+        # user's desktop: it would open there, not on the virtual screen.
+        raise ValueError("X11 mode: links do not open with open; use the address bar of a browser on this screen")
     if SCHEME.match(text):
         if err := link_error(text):
             raise ValueError(err)
         _spawn(["xdg-open", text])
         return text
     path = Path(os.path.expanduser(text))
+    if path.is_absolute() and path.is_dir() and x11_mode:
+        raise ValueError("X11 mode: folders do not open with open; use a terminal on this screen")
     if path.is_absolute() and path.is_dir():
         _spawn(["xdg-open", str(path)])
         return str(path)
     did = find_app(text)
     if did is None:
         raise ValueError(f"no app named {text!r} in the launcher")
-    if shutil.which("uwsm-app"):
+    if shutil.which("uwsm-app") and not x11_mode:  # uwsm-app starts it in the user's session
         _spawn(["uwsm-app", "--", did])
     else:
         _spawn(["gtk-launch", did.removesuffix(".desktop")])

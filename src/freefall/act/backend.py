@@ -13,6 +13,12 @@ def live_backend():
 
         return WindowsBackend()
     if sys.platform.startswith("linux"):
+        from .. import x11
+
+        if x11.active():
+            from .x11_input import X11Backend
+
+            return X11Backend()
         from .hyprland_input import HyprlandBackend
 
         return HyprlandBackend()

@@ -59,10 +59,17 @@ def _config_from_args(args) -> Config:
     return cfg
 
 
+def _x11_active() -> bool:
+    from .x11 import active
+
+    return active()
+
+
 def _key_vendor(spec: str) -> str | None:
     """The vendor whose key a spec needs (None = no key needed)."""
     vendor, rest = split_spec(spec)
     if vendor in {
+        "fallback",  # each member brings its own key (_vendor_has_key)
         "local",
         "heuristic",
         "none",
@@ -103,6 +110,11 @@ def _key_vendor(spec: str) -> str | None:
 
 
 def _vendor_has_key(cfg: Config, spec: str) -> bool:
+    vendor, rest = split_spec(spec)
+    if vendor == "fallback":
+        from .providers.fallback import split_members
+
+        return any(_vendor_has_key(cfg, m) for m in split_members(rest))
     key_vendor = _key_vendor(spec)
     return key_vendor is None or cfg.api_key(key_vendor) is not None
 
@@ -920,7 +932,9 @@ async def _run_async(args, cfg: Config) -> int:
         killswitch=killswitch,
         printer=out,
         cursor=cursor_position,
-        ax_chain=None if sys.platform == "win32" else element_chain,
+        # X11 mode: the accessibility bus belongs to the user's desktop, not
+        # to the virtual X screen, so its focused element would be the wrong one.
+        ax_chain=None if sys.platform == "win32" or _x11_active() else element_chain,
         # Keyboard lines after a terminal confirmation go back to the target
         # app first (issue #236). Live only: dry-run never asks.
         front_app=make_front_app() if live else None,
