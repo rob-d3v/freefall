@@ -117,6 +117,12 @@ ADDRESS_BAR_KEYS = (
     frozenset({"alt", "d"}), frozenset({"option", "d"}),
     frozenset({"f6"}),
 )
+# A pixel click on a browser page where the element table names nothing: Chrome
+# exposes no AT-SPI focus unless it runs with accessibility on, so the click
+# was the only evidence. The click itself passed the gate, so spaced typing
+# after it is trusted as going into a field. Space and Return are not, until
+# some typing has gone in (a button takes no text).
+CLICKED_FIELD = {"role": "AXTextField", "subrole": "", "title": "clicked page field", "ancestor": "", "dialog": "", "inferred": True}
 ADDRESS_BAR = {"role": "AXTextField", "subrole": "", "title": "browser address bar", "ancestor": "", "dialog": ""}
 
 
@@ -940,7 +946,7 @@ class Brain:
         ):
             out.append(self._hit(*self._pointer_at))
         elif focus_key or (v == "type" and any(c in a["text"] for c in " \n\r")):
-            out += self._focused()
+            out += [e for e in self._focused() if not ((focus_key or any(c in a.get("text", "") for c in "\n\r")) and e.get("inferred") and not e.get("typed"))]
         targets = [e for e in out if e]
         # Planned state after this line.
         if v in ("move", "click", "double", "scroll") and "x" in a:
@@ -970,12 +976,17 @@ class Brain:
             elif v in ("el_focus", "el_type"):
                 self._focus = a.get("element")
             elif v == "type":
-                pass  # typing stays in the focused element
+                # Typing stays in the focused element. Text that went into a
+                # clicked page field shows it takes text: Return may follow.
+                if self._focus is not None and self._focus.get("inferred") and a["text"] and leaves_field_at(a["text"]) < 0:
+                    self._focus = {**self._focus, "typed": True}
             elif v in ("el_press", "click", "double") or focus_key:
                 # A text field keeps focus once clicked; a button may open a
                 # dialog whose default button takes it.
                 el = a.get("element") if v == "el_press" else (targets[0] if targets else None)
                 self._focus = el if el and el.get("role") in TEXT_ROLES else None
+                if el is None and v in ("click", "double") and sys.platform.startswith("linux") and self._in_browser():
+                    self._focus = dict(CLICKED_FIELD)
             else:
                 self._focus = None
         return {"targets": targets, "held": held}
