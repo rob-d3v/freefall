@@ -186,6 +186,10 @@ class GrimBackend:
 def make_backend(prefer: str = "auto", exclude_bundle_ids: list[str] | None = None):
     errors = []
     if sys.platform.startswith("linux"):
+        from .. import x11
+
+        if x11.active():
+            return MSSBackend()  # the X screen in DISPLAY (freefall/x11.py)
         if exclude_bundle_ids:
             raise CaptureError("--exclude-app requires macOS. Hyprland captures the entire selected monitor.")
         if prefer in ("auto", "grim"):

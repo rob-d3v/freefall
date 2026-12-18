@@ -54,6 +54,10 @@ def list_displays() -> list[DisplayGeometry]:
 
         return _win_list()
     if sys.platform.startswith("linux"):
+        from .. import x11
+
+        if x11.active():
+            return x11.list_displays()
         from .displays_hypr import list_displays as _hypr_list
 
         return _hypr_list()
@@ -66,6 +70,10 @@ def cursor_position() -> tuple[float, float]:
 
         return _win_cursor()
     if sys.platform.startswith("linux"):
+        from .. import x11
+
+        if x11.active():
+            return x11.cursor_position()
         from .displays_hypr import cursor_position as _hypr_cursor
 
         return _hypr_cursor()

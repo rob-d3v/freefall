@@ -71,6 +71,13 @@ class UserInputMonitor:
                 self._ready.set()
             return
         if sys.platform.startswith("linux"):
+            from .. import x11
+
+            if x11.active():
+                # The physical keyboard and mouse belong to the user's own
+                # desktop, not to the virtual X screen: nothing to watch.
+                self._ready.set()
+                return
             try:
                 from .interrupt_linux import run_hook
 

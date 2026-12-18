@@ -36,6 +36,7 @@ __all__ = [
     "Provider",
     "StreamTiming",
     "ProviderError",
+    "ProviderSwitched",
     "Delta",
 ]
 
@@ -65,6 +66,16 @@ class ProviderError(RuntimeError):
         from ..redact import redact
 
         super().__init__(*(redact(a) if isinstance(a, str) else a for a in args))
+
+
+class ProviderSwitched(ProviderError):
+    """A fallback chain (providers/fallback.py) moved to a planner that
+    writes coordinates in another space before any text of the turn arrived.
+    The brain plans the same turn again, with the prompt for the new planner."""
+
+
+def provider_switched(exc: BaseException) -> bool:
+    return isinstance(exc, ProviderSwitched)
 
 
 def unreadable_reply(exc: BaseException) -> bool:

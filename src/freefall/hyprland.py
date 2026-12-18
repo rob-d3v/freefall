@@ -35,7 +35,10 @@ class HyprlandError(RuntimeError):
 
 
 def running() -> bool:
-    """True inside a Hyprland session with hyprctl on PATH."""
+    """True inside a Hyprland session with hyprctl on PATH. False in X11
+    mode (FREEFALL_X11=1): the run drives a virtual X screen, not Hyprland."""
+    if os.environ.get("FREEFALL_X11") == "1" and os.environ.get("DISPLAY"):
+        return False
     return bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")) and shutil.which("hyprctl") is not None
 
 
