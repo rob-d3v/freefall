@@ -54,6 +54,11 @@ NO_CREDIT_MARKS = (
     "api key not valid",
     "api key",
     "no base url",
+    # Codex on a ChatGPT plan: "You've hit your usage limit. Upgrade to Plus ...
+    # or try again at <date>" is a plan quota (days), not a blip.
+    "usage limit",
+    "upgrade to plus",
+    "not supported when using codex with a chatgpt account",
 )
 
 

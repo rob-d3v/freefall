@@ -104,4 +104,6 @@ def test_classify():
     assert fallback.classify(ProviderError(gemini_402))[1] == fallback.PAUSE_NO_CREDIT
     assert fallback.classify(ProviderError("HTTP 429 from x"))[1] == fallback.PAUSE_RATE_LIMIT
     assert fallback.classify(ProviderError("Gemini error: RESOURCE_EXHAUSTED"))[1] == fallback.PAUSE_RATE_LIMIT
+    codex_plan = "Codex error: You’ve hit your usage limit. Upgrade to Plus to continue using Codex, or try again at Dec 21st, 2026 8:00 PM."
+    assert fallback.classify(ProviderError(codex_plan))[1] == fallback.PAUSE_NO_CREDIT
     assert fallback.classify(ProviderError("HTTP 502 from x"))[1] == fallback.PAUSE_TRANSIENT
