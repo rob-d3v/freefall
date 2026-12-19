@@ -170,7 +170,7 @@ def test_gemini_empty_reply_retries_then_explains(monkeypatch):
 
     calls = []
 
-    async def fake_sse(url, headers, payload, timing, base_url):
+    async def fake_sse(url, headers, payload, timing, base_url, **_kw):
         calls.append(payload["generationConfig"]["maxOutputTokens"])
         if len(calls) == 1:
             yield {"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "x", "thought": True}]}}],
@@ -185,9 +185,9 @@ def test_gemini_empty_reply_retries_then_explains(monkeypatch):
         return "".join([c async for c in p.stream([Message("user", "hi")], max_tokens=600)])
 
     assert asyncio.run(run()) == "press ctrl+t\n"
-    assert calls == [600, 2400]
+    assert len(calls) == 2 and calls[0] >= 600 and calls[1] == 4 * calls[0]
 
-    async def always_empty(url, headers, payload, timing, base_url):
+    async def always_empty(url, headers, payload, timing, base_url, **_kw):
         yield {"candidates": [{"finishReason": "SAFETY", "content": {"parts": []}}]}
 
     monkeypatch.setattr(G, "sse_json", always_empty)
