@@ -136,6 +136,7 @@ def _key_vendor(spec: str) -> str | None:
         "whisper-local",
         "chatgpt",
         "codex",
+        "claude-code",  # the Claude Code CLI signs in by itself
         "parakeet",
         "canary",
         "whisper",
