@@ -208,6 +208,12 @@ class Config:
     max_turns: int = 0
     max_seconds: float = 120.0
     max_tokens: int = 600
+    # The user's own mouse/keyboard while a task runs. False (default): the
+    # task goes on to the end; only the stop key (Esc x stop_esc_presses)
+    # stops it. True: any touch pauses the agent until 1.5 s of quiet.
+    pause_on_user: bool = False
+    stop_esc_presses: int = 3
+    stop_esc_window_s: float = 1.5
     frames_per_turn: int = 1
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000

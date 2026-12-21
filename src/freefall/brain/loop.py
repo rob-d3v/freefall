@@ -244,6 +244,7 @@ class BrainConfig:
     max_turns: int = 6
     max_seconds: float = 120.0
     max_tokens: int = 600
+    pause_on_user: bool = True  # see Config.pause_on_user (the CLI passes it)
     frames_per_turn: int = 1
     app_response_timeout_s: float = 1.5
     dry_run: bool = True
@@ -647,6 +648,11 @@ class Brain:
             # The user is typing the answer to a terminal confirmation (y,
             # Return), or its Return arrived late: not a takeover. The kill
             # switch (Esc twice) and a mouse takeover still stop the line.
+            self._log("interrupt_ignored", reason=reason)
+            return
+        if reason.startswith("user") and not self.cfg.pause_on_user:
+            # The user asked for this task: their own mouse and keys do not
+            # stop it. Only the kill switch (Esc xN) does.
             self._log("interrupt_ignored", reason=reason)
             return
         if reason.startswith("user"):

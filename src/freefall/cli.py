@@ -1058,7 +1058,7 @@ async def _run_async(args, cfg: Config) -> int:
         out(f"capture unavailable: {exc}")
         tele.close()
         return 2
-    killswitch = KillSwitch()
+    killswitch = KillSwitch(window_s=cfg.stop_esc_window_s, presses=cfg.stop_esc_presses)
     exec_backend = make_input_backend(live)
     executor = Executor(exec_backend, clock, killswitch, live=live)
     call_soon = asyncio.get_running_loop().call_soon_threadsafe
@@ -1124,6 +1124,7 @@ async def _run_async(args, cfg: Config) -> int:
             max_turns=cfg.turns_for("drive" if live else "dry-run"),
             max_seconds=cfg.max_seconds,
             max_tokens=cfg.max_tokens,
+            pause_on_user=cfg.pause_on_user,
             frames_per_turn=cfg.frames_per_turn,
             app_response_timeout_s=cfg.app_response_timeout_s,
             coordinate_space=cfg.coordinate_space,
@@ -1153,7 +1154,7 @@ async def _run_async(args, cfg: Config) -> int:
         monitor = UserInputMonitor(
             killswitch,
             on_user_input=on_user_input if live else None,
-            on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
+            on_kill=lambda: loop.call_soon_threadsafe(out, f"KILL SWITCH: Esc x{cfg.stop_esc_presses}, stopping"),
         ).start()
         brain.user_idle = monitor.idle_for
         if monitor.error:
