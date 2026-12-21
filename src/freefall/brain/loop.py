@@ -250,6 +250,10 @@ class BrainConfig:
     dry_run: bool = True
     verify_done: bool = True
     done_threshold: float = 0.5  # step_done below this: keep going, or report unverified
+    # The planner said done this many times and every check refused it: stop
+    # and report it unverified instead of looping to max_turns (robOS 21/12,
+    # a posted reel kept the run going for 30 turns). 0 = no limit.
+    max_done_claims: int = 0  # the CLI passes Config.max_done_claims (3)
     # After a turn that acted but did not say done, ask step_done about the
     # whole task while the next planner turn starts; at or above this the task
     # ends verified and that turn's commands never run. None disables it.
@@ -2480,6 +2484,7 @@ class Brain:
     async def _run(self, task: str) -> RunResult:
         self.task = task
         start = self.clock.now()
+        self._done_claims = 0
         if (need := task_seconds(task)) is not None and not self.cfg.dry_run:
             # A timed activity needs a turn every few seconds of it.
             turns = int(need / 3) + 5
@@ -2666,6 +2671,8 @@ class Brain:
                     result.status, result.summary = "done", summary
                     break
                 acted = self._last_mutating_cmd is not None
+                self._done_claims = getattr(self, "_done_claims", 0) + 1
+                claims_left = not self.cfg.max_done_claims or self._done_claims < self.cfg.max_done_claims
                 if (self.cfg.verify_done or acted) and await self._settle():
                     # The done turn's own action changed nothing on screen
                     # (public #624): that is not done, whatever the summary says.
@@ -2678,11 +2685,14 @@ class Brain:
                     )
                     if self._after_repeat(changes0, result):
                         break
-                    if turn < self.cfg.max_turns:
+                    if turn < self.cfg.max_turns and claims_left:
                         self._done_summary = None
                         continue
                     result.status, result.summary = "unverified", summary
-                    result.error = "model said done but its last action changed nothing on screen (no turns left)"
+                    result.error = (
+                        "model said done but its last action changed nothing on screen "
+                        + ("(no turns left)" if claims_left else f"({self._done_claims} done claims, stopping)")
+                    )
                     break
                 need = task_seconds(self.task)
                 ran = self.clock.now() - start
@@ -2711,14 +2721,18 @@ class Brain:
                     # attempt before a retry, including a skipped last turn.
                     if not self.cfg.dry_run and self._after_repeat(changes0, result):
                         break
-                    if not self.cfg.dry_run and turn < self.cfg.max_turns:
+                    if not self.cfg.dry_run and turn < self.cfg.max_turns and claims_left:
                         self.print(f"not done yet: step_done p={p:.2f} < {self.cfg.done_threshold}, continuing")
                         self.feedback.append(
                             f"Verifier thinks the task is not done yet (p={p:.2f}). Check the screen and continue."
                         )
                         self._done_summary = None
                         continue
-                    why = "dry-run: the screen never changes" if self.cfg.dry_run else "no turns left"
+                    why = (
+                        "dry-run: the screen never changes"
+                        if self.cfg.dry_run
+                        else ("no turns left" if claims_left else f"{self._done_claims} done claims, stopping")
+                    )
                     result.status = "unverified"
                     result.summary = summary
                     result.error = (

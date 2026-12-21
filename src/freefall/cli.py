@@ -1126,6 +1126,7 @@ async def _run_async(args, cfg: Config) -> int:
             max_seconds=cfg.max_seconds,
             max_tokens=cfg.max_tokens,
             pause_on_user=cfg.pause_on_user,
+            max_done_claims=cfg.max_done_claims,
             frames_per_turn=cfg.frames_per_turn,
             app_response_timeout_s=cfg.app_response_timeout_s,
             coordinate_space=cfg.coordinate_space,

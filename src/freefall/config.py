@@ -212,6 +212,8 @@ class Config:
     # task goes on to the end; only the stop key (Esc x stop_esc_presses)
     # stops it. True: any touch pauses the agent until 1.5 s of quiet.
     pause_on_user: bool = False
+    # Stop after this many refused "done" claims (0 = no limit), see BrainConfig.
+    max_done_claims: int = 3
     stop_esc_presses: int = 3
     stop_esc_window_s: float = 1.5
     frames_per_turn: int = 1
