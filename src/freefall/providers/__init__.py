@@ -32,6 +32,8 @@ VENDORS: dict[str, str] = {
     "vllm": "openai_compatible",
     "chatgpt": "chatgpt",
     "codex": "chatgpt",
+    # The user's own Claude Code CLI (`claude -p`, Claude plan, no API key).
+    "claude-code": "claude_code",
     "fake": "fake",
     # A chain of planners, first that answers wins (providers/fallback.py).
     "fallback": "fallback",
