@@ -150,6 +150,9 @@ def summary() -> str:
         ws = query("activeworkspace")
         lines = [f"Hyprland: workspace {ws.get('name')} on {ws.get('monitor')}"]
         lines.append(f"focused: {active.get('class', '-')} — {active.get('title', '-')[:80]}")
+        if os.environ.get("FREEFALL_ESTADO"):
+            # robOS draws its own notice while a run drives the screen.
+            lines.append("note: the coloured frame around the screen and the Freefall notice at the top are your own run indicator; ignore them")
         for w in sorted(windows(), key=lambda w: w["focus_history"] if w["focus_history"] is not None else 99)[:12]:
             lines.append(f"  window class={w['class']} ws={w['workspace']} title={w['title'][:60]!r}")
         return "\n".join(lines)
