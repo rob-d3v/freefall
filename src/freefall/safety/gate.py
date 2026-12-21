@@ -2417,6 +2417,29 @@ def _desktop_dialog() -> str | None:
     return shutil.which("zenity")
 
 
+def mark_state(state: str) -> None:
+    """robOS on-screen notice: the bar draws a frame while a run drives the
+    desktop. FREEFALL_ESTADO names a file "pid<TAB>state<TAB>mode<TAB>task"
+    written by the robos-freefall launcher; this swaps the state field
+    ("agindo" or "confirmar", while the OK dialog waits for the user's mouse).
+    Only this process's own line is touched; any error is ignored."""
+    path = os.environ.get("FREEFALL_ESTADO")
+    if not path:
+        return
+    try:
+        with open(path, encoding="utf-8") as f:
+            parts = f.read().rstrip("\n").split("\t")
+        if len(parts) < 2 or parts[0] != str(os.getpid()) or parts[1] == state:
+            return
+        parts[1] = state
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\t".join(parts) + "\n")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
 _REASONS_PT = (
     (re.compile(r"^the focused element is unknown"), "não sei em que campo o cursor está (pode ser um botão)"),
     (re.compile(r"^risk ([\d.]+) >= ([\d.]+)"), r"risco \1 (acima de \2)"),
@@ -2444,6 +2467,7 @@ async def desktop_confirm(zenity: str, cmd: Command, verdict: Verdict) -> bool:
             before = (hyprland.active_window() or {}).get("address")
     except Exception:
         before = None
+    mark_state("confirmar")
     try:
         proc = await asyncio.create_subprocess_exec(
             zenity, "--question", "--title=Freefall: confirmar", "--no-markup", "--width=420",
@@ -2453,6 +2477,8 @@ async def desktop_confirm(zenity: str, cmd: Command, verdict: Verdict) -> bool:
         ok = await proc.wait() == 0
     except Exception:
         return False
+    finally:
+        mark_state("agindo")
     if ok and before:
         try:
             from .. import hyprland
