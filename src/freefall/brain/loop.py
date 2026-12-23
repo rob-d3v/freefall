@@ -111,6 +111,7 @@ RETARGET_POLL_S = 0.05
 # Turns in a row whose every line was refused before a run stops as stuck
 # (public #1226): a refused line never reaches the client, so the screen
 # cannot change and more turns only repeat the refusal.
+SAME_TEXT_TURNS_LIMIT = 4  # turns in a row typing the same text before the run stops
 REFUSED_TURNS_LIMIT = 3
 REFUSED_STUCK = "every line was refused"
 # Told after an app opened in Background mode (the client said `open: app`).
@@ -627,6 +628,9 @@ class Brain:
         self._turn_actions: list[str] = []
         self._prev_actions: list[str] = []
         self._repeat_streak = 0
+        # Turns in a row that typed the very same text, and that text.
+        self._typed_streak = 0
+        self._prev_typed: list[str] = []
         self._refused_streak = 0  # turns in a row that ran nothing because every line was refused
         self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
         # Areas (changed_rect) that changed on their own during this task, not
@@ -2201,6 +2205,21 @@ class Brain:
                     return True
             return False  # a turn without actions (say, wait) neither repeats nor resets
         self._refused_streak = 0
+        # Typing the same text again and again is stuck even when the screen
+        # moves: a caret, a counter or a half-typed field always changes it
+        # (robOS 23/12: 40 turns on one e-mail field).
+        typed = [a for a in acts if a.startswith(("type ", "write "))]
+        self._typed_streak = self._typed_streak + 1 if typed and typed == self._prev_typed else 1 if typed else 0
+        self._prev_typed = typed
+        if self._typed_streak >= SAME_TEXT_TURNS_LIMIT:
+            result.status = "stuck"
+            result.error = f"typed the same text in {self._typed_streak} turns in a row and it never came out right"
+            return True
+        if self._typed_streak == SAME_TEXT_TURNS_LIMIT - 1:
+            self.feedback.append(
+                f"You typed the same text in {self._typed_streak} turns in a row. If the field still looks wrong, do "
+                "not type it again: say what you see in the field and what is blocking you. If it is right, go on."
+            )
         # Counted, not timed: a changed frame pushed during the turn can carry
         # the same clock reading as the turn's start where the clock is coarse.
         moved = changes0 is not None and getattr(self.ring, "changes", changes0) > changes0
