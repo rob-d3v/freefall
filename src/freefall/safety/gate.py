@@ -58,6 +58,7 @@ import bisect
 import os
 import math
 import re
+import sys
 import time
 import unicodedata
 from dataclasses import dataclass
@@ -1859,7 +1860,7 @@ def risk_answer(answers, name: str) -> Answer | None:
 def _x11_virtual() -> bool:
     from .. import x11
 
-    return x11.active()
+    return x11.virtual()
 
 
 class SafetyGate:
@@ -2343,9 +2344,9 @@ class SafetyGate:
         if has_line_break(text) or leaves_field_at(text) >= 0 or self.closes(cmd) or self.chords():
             return False
         try:
-            from .. import hyprland
+            from ..front_window import active_window
 
-            w = hyprland.active_window() if hyprland.running() else None
+            w = active_window()
         except Exception:
             return False
         seen = f"{(w or {}).get('class', '')} {(w or {}).get('title', '')}".lower()
@@ -2441,7 +2442,6 @@ def _desktop_dialog() -> str | None:
     started the run, so no terminal takes the answer): the user answers on
     screen instead. Without it the terminal prompt runs as before."""
     import shutil
-    import sys
 
     if os.environ.get("FREEFALL_CONFIRM") != "desktop" or not sys.platform.startswith("linux"):
         return None
@@ -2492,14 +2492,9 @@ async def desktop_confirm(zenity: str, cmd: Command, verdict: Verdict) -> bool:
     text = f"O Freefall quer executar:\n\n{describe_command(cmd)}\n\nMotivo: {reason_pt(verdict.reason)}"
     # The dialog takes keyboard focus; on a yes the window that had it gets it
     # back before the line runs, or the keys would go nowhere.
-    before = None
-    try:
-        from .. import hyprland
+    from .. import front_window
 
-        if hyprland.running():
-            before = (hyprland.active_window() or {}).get("address")
-    except Exception:
-        before = None
+    before = await asyncio.to_thread(front_window.remember)
     mark_state("confirmar")
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -2513,19 +2508,36 @@ async def desktop_confirm(zenity: str, cmd: Command, verdict: Verdict) -> bool:
     finally:
         mark_state("agindo")
     if ok and before:
-        try:
-            from .. import hyprland
+        await asyncio.to_thread(front_window.restore, before)
+        await asyncio.sleep(0.15)
+    return ok
 
-            await asyncio.to_thread(hyprland.run_action, "focus", f"address:{before}")
-            await asyncio.sleep(0.15)
-        except Exception:
-            pass
+
+async def windows_confirm(cmd: Command, verdict: Verdict) -> bool:
+    """The same question in a Windows message box: No is the default button,
+    and no answer in 60 s counts as no."""
+    from .. import front_window
+
+    text = f"O Freefall quer executar:\n\n{describe_command(cmd)}\n\nMotivo: {reason_pt(verdict.reason)}"
+    before = await asyncio.to_thread(front_window.remember)
+    mark_state("confirmar")
+    try:
+        ok = await asyncio.to_thread(front_window.message_box_yes, "Freefall: confirmar", text, 60_000)
+    except Exception:
+        return False
+    finally:
+        mark_state("agindo")
+    if ok and before:
+        await asyncio.to_thread(front_window.restore, before)
+        await asyncio.sleep(0.15)
     return ok
 
 
 async def terminal_confirm(cmd: Command, verdict: Verdict) -> bool:
     if zenity := _desktop_dialog():
         return await desktop_confirm(zenity, cmd, verdict)
+    if sys.platform == "win32" and os.environ.get("FREEFALL_CONFIRM") == "desktop":
+        return await windows_confirm(cmd, verdict)
     prompt = f"\n[confirm] {describe_command(cmd)}  ({verdict.reason}). Run it? [y/N] "
     try:
         async with asyncio.timeout(60):

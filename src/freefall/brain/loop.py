@@ -995,12 +995,33 @@ class Brain:
         if planned:
             return is_browser(planned)
         try:
-            from .. import hyprland
+            from ..front_window import active_window
 
-            w = hyprland.active_window() if hyprland.running() else None
+            w = active_window()
         except Exception:
             w = None
         return bool(w) and is_browser(w.get("class"))
+
+    async def _typing_in_a_known_field(self, cmd: Command, v: Verdict) -> bool:
+        """X11 desktop: a line is assessed while the click before it is still
+        to run, so its focus is unknown then. Here, in command order, the
+        click has run: spaced text whose only reason to ask was that unknown
+        focus runs when the focus is now read as a text field. Never a
+        password field, a line break or Tab, or with a key held."""
+        from .. import x11
+
+        if (
+            not x11.desktop()
+            or cmd.verb != "type"
+            or v.action != "confirm"
+            or v.reason != "the focused element is unknown"
+            or self.gate.held_keys()
+            or any(not ch.isprintable() for ch in cmd.args["text"])
+        ):
+            return False
+        await asyncio.sleep(0.15)  # the app reports the click's focus a moment later
+        el = await asyncio.to_thread(self.client_focus)
+        return bool(el) and el.get("role") in ("AXTextField", "AXTextArea") and el.get("subrole") != "secure"
 
     def _note_focus_moved(self) -> None:
         """A line that may have moved keyboard focus just ran: older focus
@@ -1075,7 +1096,7 @@ class Brain:
             self._planned_window = a.get("arg") or ""
         if moves_focus(cmd):
             self._client_stale = True
-            if v == "press" and sys.platform.startswith("linux") and frozenset(k.lower() for k in a["keys"]) in ADDRESS_BAR_KEYS and self._in_browser():
+            if v == "press" and sys.platform != "darwin" and frozenset(k.lower() for k in a["keys"]) in ADDRESS_BAR_KEYS and self._in_browser():
                 self._focus = dict(ADDRESS_BAR)
             elif v in ("el_type", "type") and leaves_field_at(a["text"]) >= 0:
                 # A typed Tab, backtab or Escape (any control character but a
@@ -1094,7 +1115,7 @@ class Brain:
                 # dialog whose default button takes it.
                 el = a.get("element") if v == "el_press" else (targets[0] if targets else None)
                 self._focus = el if el and el.get("role") in TEXT_ROLES else None
-                if el is None and v in ("click", "double") and sys.platform.startswith("linux") and self._in_browser():
+                if el is None and v in ("click", "double") and sys.platform != "darwin" and self._in_browser():
                     self._focus = dict(CLICKED_FIELD)
             else:
                 self._focus = None
@@ -1247,6 +1268,8 @@ class Brain:
         """gate.finalize. In the CLI the user answers a confirmation at the
         terminal, and the input monitor sees those keys: while the prompt is
         open they are the answer, not a takeover (`interrupt`)."""
+        if await self._typing_in_a_known_field(cmd, assessed):
+            assessed = Verdict("allow", "text in the focused text field", assessed.risk, assessed.decision_ms, assessed.backend)
         confirm = self.gate.confirm
         if confirm is None or self.cfg.app_client:
             return await self.gate.finalize(cmd, assessed)

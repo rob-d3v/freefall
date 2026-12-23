@@ -283,15 +283,40 @@ def _perm_checks_macos() -> list[tuple[str, str, str]]:
     return rows
 
 
+def _atspi_status() -> str:
+    import subprocess
+
+    code = "import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi"
+    try:
+        r = subprocess.run(["/usr/bin/python3", "-c", code], capture_output=True, timeout=5)
+    except Exception:
+        return "MISSING"
+    return "ok" if r.returncode == 0 else "MISSING"
+
+
 def _perm_checks_linux() -> list[tuple[str, str, str]]:
     """What the Hyprland backend needs, in its own words (no macOS panes)."""
     import glob
     import shutil
     import subprocess
 
-    from . import hyprland
+    from . import hyprland, x11
 
     rows = []
+    if x11.desktop():
+        for tool, why in (
+            ("xdotool", "--live clicks and keys"),
+            ("xinput", "Esc (the stop key)"),
+            ("zenity", "the confirmation window"),
+        ):
+            rows.append((tool, "ok" if shutil.which(tool) else "MISSING", why))
+        try:
+            x, y = x11.cursor_position()
+            rows.append(("X11 session", "ok", f"display {os.environ['DISPLAY']}, pointer at {x:.0f},{y:.0f}"))
+        except Exception:
+            rows.append(("X11 session", "MISSING", "capture and input"))
+        rows.append(("AT-SPI", _atspi_status(), "which field has focus (fewer confirmations)"))
+        return rows
     if hyprland.running():
         rows.append(("Hyprland", "ok" + (" (Lua config)" if hyprland.lua_mode() else ""), "windows, workspaces, pointer"))
     else:
@@ -309,19 +334,14 @@ def _perm_checks_linux() -> list[tuple[str, str, str]]:
     events = glob.glob("/dev/input/event*")
     readable = any(os.access(e, os.R_OK) for e in events)
     rows.append(("Input devices", "ok" if readable else "MISSING", "Esc twice (the stop key), pause when you touch"))
-    try:
-        r = subprocess.run(
-            ["/usr/bin/python3", "-c", "import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi"],
-            capture_output=True, timeout=5,
-        )
-        at = "ok" if r.returncode == 0 else "MISSING"
-    except Exception:
-        at = "MISSING"
-    rows.append(("AT-SPI", at, "which field has focus (fewer confirmations)"))
+    rows.append(("AT-SPI", _atspi_status(), "which field has focus (fewer confirmations)"))
     return rows
 
 
 LINUX_FIXES = {
+    "xdotool": "Install xdotool: sudo apt install xdotool.",
+    "xinput": "Install xinput: sudo apt install xinput (without it Esc cannot stop a run, so --live refuses to start).",
+    "X11 session": "No answer from the X server. Log in with an X11 session (on Linux Mint: Cinnamon, not Wayland).",
     "Hyprland": "Freefall here drives Hyprland; start it from a Hyprland session (HYPRLAND_INSTANCE_SIGNATURE must be set).",
     "grim": "Install grim so Freefall can see the screen: sudo pacman -S grim",
     "wtype": "Install wtype so Freefall can type text: sudo pacman -S wtype",
@@ -1221,6 +1241,8 @@ async def _run_async(args, cfg: Config) -> int:
             tasks.done(request.id)
     finally:
         executor.release_all()
+        if live and _x11_active():
+            exec_backend.close()  # gives back the spare keys that held accented characters
         capturer.stop()
         if monitor:
             monitor.stop()

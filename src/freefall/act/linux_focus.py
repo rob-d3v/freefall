@@ -1,6 +1,6 @@
-"""Keyboard focus on a Hyprland desktop, for the safety gate.
+"""Keyboard focus on a Hyprland or X11 desktop, for the safety gate.
 
-The focused window comes from hyprctl, its focused element from AT-SPI
+The focused window comes from hyprctl or xdotool, its focused element from AT-SPI
 (atspi_focus.py under the system Python, which has PyGObject). None off
 Linux, outside Hyprland, or when the app exposes no accessibility tree:
 the gate then asks before Space, Return or spaced text, as before.
@@ -27,14 +27,12 @@ def _system_python() -> str | None:
 def focused_element() -> dict | None:
     if not sys.platform.startswith("linux"):
         return None
-    from .. import hyprland
+    from .. import x11
+    from ..front_window import active_window
 
-    if not hyprland.running():
-        return None
-    try:
-        win = hyprland.active_window()
-    except hyprland.HyprlandError:
-        return None
+    if x11.virtual():
+        return None  # the accessibility bus is the user's desktop, not Xvfb
+    win = active_window()
     py = _system_python()
     if not win or not win.get("pid") or py is None:
         return None

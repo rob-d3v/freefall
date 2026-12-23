@@ -73,13 +73,16 @@ class UserInputMonitor:
         if sys.platform.startswith("linux"):
             from .. import x11
 
-            if x11.active():
+            if x11.virtual():
                 # The physical keyboard and mouse belong to the user's own
                 # desktop, not to the virtual X screen: nothing to watch.
                 self._ready.set()
                 return
             try:
-                from .interrupt_linux import run_hook
+                if x11.desktop():
+                    from .interrupt_x11 import run_hook
+                else:
+                    from .interrupt_linux import run_hook
 
                 run_hook(self)
             except Exception as exc:
@@ -157,7 +160,12 @@ class UserInputMonitor:
             stop_hook(self)
             return
         if sys.platform.startswith("linux"):
-            from .interrupt_linux import stop_hook as _stop_linux
+            from .. import x11
+
+            if x11.desktop():
+                from .interrupt_x11 import stop_hook as _stop_linux
+            else:
+                from .interrupt_linux import stop_hook as _stop_linux
 
             _stop_linux(self)
             return

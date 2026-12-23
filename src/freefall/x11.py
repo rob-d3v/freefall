@@ -8,7 +8,13 @@ the user is looking at, so an agent can work (or be tested) off-screen:
     agente-tela x                         # Xvfb :99
     DISPLAY=:99 FREEFALL_X11=1 freefall run --live --text "..."
 
-Off unless both are set.
+FREEFALL_X11=desktop drives the user's own X11 session instead (Linux Mint
+Cinnamon, MATE, Xfce): same capture and xdotool input, but it is a real
+desktop, so the safety gate asks as usual, links and folders open, the
+focused element is read, and the physical keyboard is watched for Esc
+(act/interrupt_x11.py).
+
+Off unless FREEFALL_X11 and DISPLAY are set.
 """
 
 from __future__ import annotations
@@ -18,12 +24,24 @@ import subprocess
 import sys
 
 
+def _mode() -> str:
+    if not sys.platform.startswith("linux") or not os.environ.get("DISPLAY"):
+        return ""
+    return os.environ.get("FREEFALL_X11", "")
+
+
+def virtual() -> bool:
+    """An off-screen X server (Xvfb): nobody is looking at it."""
+    return _mode() == "1"
+
+
+def desktop() -> bool:
+    """The user's own X11 session."""
+    return _mode() == "desktop"
+
+
 def active() -> bool:
-    return (
-        sys.platform.startswith("linux")
-        and os.environ.get("FREEFALL_X11") == "1"
-        and bool(os.environ.get("DISPLAY"))
-    )
+    return virtual() or desktop()
 
 
 def xdotool(*args: str, timeout: float = 30.0) -> str:

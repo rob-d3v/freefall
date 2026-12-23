@@ -77,7 +77,7 @@ def _x11_env() -> dict[str, str] | None:
     so the Wayland and Hyprland variables of the user's session are dropped."""
     from .. import x11
 
-    if not x11.active():
+    if not x11.virtual():
         return None
     env = {k: v for k, v in os.environ.items() if k not in {"WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"}}
     env.update(GDK_BACKEND="x11", QT_QPA_PLATFORM="xcb", ELECTRON_OZONE_PLATFORM_HINT="x11")
