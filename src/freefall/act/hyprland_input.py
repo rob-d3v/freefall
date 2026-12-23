@@ -149,7 +149,7 @@ class HyprlandBackend:
             return
         if e.kind in {"mouse_move", "mouse_drag", "mouse_down", "mouse_up", "scroll"}:
             if e.x is not None and e.y is not None:
-                hyprland.move_cursor(e.x, e.y)
+                (hyprland.glide_cursor if e.kind == "mouse_move" else hyprland.move_cursor)(e.x, e.y)
                 if e.kind == "mouse_drag":
                     # A drag needs pointer motion events, not just a warp: nudge
                     # so the client sees movement with the button held.

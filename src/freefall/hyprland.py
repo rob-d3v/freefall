@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 
 # What the planner may do with `hypr <action> [arg]`. Running programs
 # (exec) and ending the session (exit) are not here: opening apps goes
@@ -113,6 +114,28 @@ def move_cursor(x: float, y: float) -> None:
         dispatch_lua(f"hl.dsp.cursor.move({{ x = {round(x)}, y = {round(y)} }})")
     else:
         dispatch("movecursor", str(round(x)), str(round(y)))
+
+
+GLIDE_S, GLIDE_STEPS = 0.35, 30
+
+
+def glide_cursor(x: float, y: float) -> None:
+    """Move the pointer so the user can follow it: a straight line in a fixed
+    0.35 s that starts and ends slowly, the same everywhere. A viewing
+    preference (FREEFALL_SUAVE=1); off, the pointer jumps as always."""
+    if os.environ.get("FREEFALL_SUAVE") == "1":
+        try:
+            x0, y0 = cursor()
+        except (HyprlandError, KeyError, TypeError, ValueError):
+            x0, y0 = x, y
+        if abs(x - x0) + abs(y - y0) > 4:
+            start = time.monotonic()
+            for i in range(1, GLIDE_STEPS):
+                t = i / GLIDE_STEPS
+                k = t * t * (3 - 2 * t)
+                move_cursor(x0 + (x - x0) * k, y0 + (y - y0) * k)
+                time.sleep(max(0.0, start + GLIDE_S * t - time.monotonic()))
+    move_cursor(x, y)
 
 
 def windows() -> list[dict]:
