@@ -189,3 +189,37 @@ def test_a_dialog_that_opens_is_still_asked_about_with_its_frame():
     asked = [c for c in decider.calls if "needs_replan" in c["questions"]]
     assert asked and all(c["images"] == 1 for c in asked)
     assert brain.replans_skipped == 0
+
+
+def test_replans_without_acting_stop_after_two_so_the_turn_can_act():
+    """A running timer on screen interrupted every turn of a slower planner
+    (robOS 23/12: 55 turns, 0 commands)."""
+    decider = FakeDecider()
+    brain, _ = _brain(decider)
+    brain._small_change = lambda f, base: False
+    stops = []
+    brain.interrupt = lambda reason="", **k: stops.append(reason)
+
+    async def always(*a, **k):
+        from types import SimpleNamespace
+
+        return [SimpleNamespace(probability=0.9)]
+
+    async def moved(*a, **k):
+        return False
+
+    brain._decide, brain._same_elements = always, moved
+
+    async def go():
+        for i in range(3):
+            frame = _frame(100 + i, t=10.0 + i)
+            brain.ring.newest = lambda f=frame: f
+            await asyncio.wait_for(brain._replan_watch(1.0), 2)
+        assert len(stops) == 2
+        brain._last_dispatch_t = 5.0  # a command ran: the watch asks again
+        frame = _frame(110, t=20.0)
+        brain.ring.newest = lambda: frame
+        await asyncio.wait_for(brain._replan_watch(1.0), 2)
+
+    asyncio.run(go())
+    assert len(stops) == 3

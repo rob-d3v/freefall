@@ -162,10 +162,29 @@ _SUSTAINED = re.compile(
 )
 
 
+MAX_IDLE_REPLANS = 2  # needs_replan interrupts in a row before a turn may act
+
+_CLOCK_BEFORE = re.compile(r"\b(?:às|as|à|das|até|ate|at|until|by|from|to)\s*$", re.I)
+_FOR_BEFORE = re.compile(r"\b(?:por|durante|for)\s+(?:uns|umas|cerca de|about)?\s*$", re.I)
+_KEEP_UP = re.compile(
+    r"\b(?:jogue|joga|jogar|joguem|play|playing|keep|continue|continua|fique|fica|monitore|acompanhe|assista|watch|"
+    r"espere|aguarde|wait)\b[^.;,\n]*$",
+    re.I,
+)
+
+
 def task_seconds(task: str) -> float | None:
-    """Seconds the task asks for ("por 1min", "for 30 seconds"), else None."""
-    m = _DURATION.search(task or "")
-    if m:
+    """Seconds the task asks for ("por 1min", "for 30 seconds"), else None.
+
+    A clock time ("às 19h", "at 7 h") or a length that describes something
+    ("o vídeo de 30 segundos") is not a time to keep going for."""
+    text = task or ""
+    for m in _DURATION.finditer(text):
+        before = text[: m.start()]
+        if _CLOCK_BEFORE.search(before):
+            continue
+        if not (_FOR_BEFORE.search(before) or _KEEP_UP.search(before)):
+            continue
         n = float(m.group(1).replace(",", "."))
         u = m.group(2).lower()
         return n * (3600 if u.startswith(("h",)) else 60 if u.startswith("m") else 1)
@@ -2205,6 +2224,17 @@ class Brain:
     async def _replan_watch(self, request_t: float) -> None:
         """Mid-stream stale-plan detection: an unexpected screen change (not
         right after our own action) triggers a `needs_replan` question."""
+        # Replans in a row with nothing dispatched in between: something on
+        # screen keeps moving by itself (a running timer, a spinner) and a
+        # slower planner never got to its first command (robOS 23/12: 55 turns,
+        # 0 commands). After two, let the turn act; the next one asks again.
+        since, count = getattr(self, "_idle_replans", (None, 0))
+        if since != self._last_dispatch_t:
+            count = 0
+        if count >= MAX_IDLE_REPLANS:
+            self._idle_replans = (self._last_dispatch_t, 0)
+            self._log("replan_skipped", why="replanned without acting")
+            return
         checked_seq = 0
         base = self.ring.newest()  # what the planner was shown
         while True:
@@ -2234,6 +2264,7 @@ class Brain:
             if answers and (answers[0].probability or 0) >= 0.6:
                 self.print(f"needs_replan p={answers[0].probability:.2f}: stopping this turn")
                 self.feedback.append("The screen changed unexpectedly; re-plan from the new screenshot.")
+                self._idle_replans = (self._last_dispatch_t, count + 1)
                 self.interrupt("needs_replan")
                 return
 
