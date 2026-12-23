@@ -2,6 +2,9 @@
 denied just because the focus is unknown; on the real desktop it still asks."""
 
 import asyncio
+import sys
+
+import pytest
 
 from freefall.commands import parse_line
 from freefall.safety.gate import SafetyGate
@@ -19,6 +22,7 @@ def test_return_asks_on_the_real_desktop(monkeypatch):
     assert _verdict().action == "confirm"
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Xvfb is Linux only")
 def test_return_is_allowed_on_xvfb_when_risk_is_low(monkeypatch):
     monkeypatch.setenv("FREEFALL_X11", "1")
     monkeypatch.setenv("DISPLAY", ":99")
@@ -35,6 +39,7 @@ def test_quit_shortcut_still_asks_on_the_real_desktop_without_confirmations(monk
     assert _quit(False).action == "confirm"
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Xvfb is Linux only")
 def test_quit_shortcut_runs_on_xvfb_without_confirmations(monkeypatch):
     monkeypatch.setenv("FREEFALL_X11", "1")
     monkeypatch.setenv("DISPLAY", ":99")
