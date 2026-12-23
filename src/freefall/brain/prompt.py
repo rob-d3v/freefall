@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
 from ..platforms import PLATFORM_NAMES, local_platform, resolve_platform
@@ -353,6 +354,7 @@ def build_context(
     elements: list[str] | None = None,
     elements_truncated: bool = False,
     guide: bool = False,
+    whole_task: bool = False,
     app_notes: tuple[str, list[str]] | None = None,
 ) -> str:
     d = frame.display
@@ -412,6 +414,13 @@ def build_context(
             "Mode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the "
             "original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: "
             'continue with the next steps of the task, and write done "summary" once all steps are emitted.'
+        )
+    if whole_task and not guide:
+        lines.append(f"Today: {time.strftime('%Y-%m-%d (%A)')}")
+        lines.append(
+            "The user handed you the whole task and is not watching: do every step in order, to the end or to the "
+            "point where the task says to stop, without asking. A step the screen already shows done is skipped, not "
+            "a reason to stop; go on with the next one. After the last step write done, and do nothing past it."
         )
     lines.append(f"Turn {turn} of {max_turns}. Reply with command lines only.")
     return "\n".join(lines)

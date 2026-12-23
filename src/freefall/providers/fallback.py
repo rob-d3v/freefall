@@ -210,6 +210,7 @@ class FallbackProvider:
         tools: Sequence[ToolSpec] = (),
         max_tokens: int = 800,
     ) -> AsyncIterator[str]:
+        emptied = ""  # member that already sent one empty reply to this request
         while True:
             spec = self.members[self.index]
             space = self._space_of(self.index)
@@ -220,6 +221,11 @@ class FallbackProvider:
                     if delta:
                         said = True
                     yield delta
+                if not said and emptied != spec:
+                    # A planner now and then answers nothing; the next try is
+                    # usually fine, and cheaper than leaving it for a weaker one.
+                    emptied = spec
+                    continue
                 if not said:
                     raise ProviderError(f"{spec} sent an empty reply")
                 if paused_until(spec):

@@ -833,6 +833,7 @@ CLOSE_COMBOS = [{"cmd", "q"}, {"cmd", "w"}]
 # a tab or document, Ctrl+Q quits (Linux apps, Firefox, Chrome).
 WINDOWS_CLOSE_COMBOS = [{"option", "f4"}, {"control", "f4"}, {"control", "w"}, {"control", "q"}]
 CLOSE_REASON = "quits or closes"
+LOCK_REASON = "payments and credentials are the user's to do; end with done and say what is left for the user"
 
 
 # $'...' as bash reads it (ANSI-C quoting). One linear scan per string, no
@@ -1876,6 +1877,7 @@ class SafetyGate:
         platform: str | None = None,
         fast_path: bool = True,
         trust: Sequence[str] | None = None,
+        lock: bool = False,
     ):
         self.fast_path = fast_path
         # Trust level between asking and --no-confirm: windows whose class or
@@ -1894,6 +1896,9 @@ class SafetyGate:
         self.confirm = confirm
         self.live = live
         self.confirmations = confirmations
+        # Confirmations off, but payments and credentials stay with the user
+        # (robOS 22/12): denied, never asked. A question in the risk call.
+        self.lock = lock and not confirmations
         self.held: set[str] = set()
         # Typed since the last Return (TYPED_LINE_CAP); updated in finalize.
         # The server gives every gate of a session the session's record.
@@ -2124,9 +2129,16 @@ class SafetyGate:
         return f"focuses {what}" if cmd.verb == "el_press" else f"one line into {what}"
 
     async def risk(
-        self, cmd: Command, frame: Frame | None, context: str, under: str = "", targets: Sequence[dict] = ()
+        self,
+        cmd: Command,
+        frame: Frame | None,
+        context: str,
+        under: str = "",
+        targets: Sequence[dict] = (),
+        locked: dict | None = None,
     ) -> tuple[float | None, float, str]:
         question = q.risk(self.levels)
+        asked = [question] if locked is None else [question, q.money_or_secret()]
         # The element's role and name come from the target app: their own
         # line, marked untrusted, like the app state in step_done questions.
         what = self._describe(cmd, under, targets)
@@ -2142,7 +2154,7 @@ class SafetyGate:
                 # asyncio.timeout, not wait_for: a turn the brain cancels must
                 # stay cancelled on Python 3.11 (tests/test_no_wait_for.py).
                 async with asyncio.timeout(self.timeout_s):
-                    answers = await self.decider.decide([question], text=text, images=images)
+                    answers = await self.decider.decide(asked, text=text, images=images)
                 backend = getattr(self.decider, "name", "decider")
             except MalformedDecision:
                 # It answered, with nothing usable (decide/nemotron.py): like
@@ -2156,6 +2168,8 @@ class SafetyGate:
             # (NaN, infinity, out of range, a boolean) means it is broken: no
             # score, so the gate asks. The offline check is for a decider that
             # failed or timed out, not one that answered nonsense.
+            if locked is not None:
+                locked["p"] = next((x.probability for x in answers if x.name == "money_or_secret"), None)
             a = risk_answer(answers, question.name)
             score = normalized_score(a, self.levels) if a is not None else None
             if score is None:
@@ -2185,6 +2199,19 @@ class SafetyGate:
         elif decided is not None:
             score = max(score, decided)
         return score, ms, backend
+
+    def locked(self, cmd: Command, targets: Sequence[dict], score: float | None, p: float | None) -> str:
+        """Why this action stays with the user when nothing asks, or ""."""
+        if cmd.verb in TEXT_VERBS and any(
+            "secure" in f"{el.get('role') or ''} {el.get('subrole') or ''}".lower() for el in self._elements(cmd, targets)
+        ):
+            return LOCK_REASON
+        if p is not None:
+            return LOCK_REASON if p >= 0.5 else ""
+        # Not judged: only what looks risky anyway is refused.
+        if score is None or score >= self.threshold:
+            return "could not check that this is not a payment or a credential; try once more"
+        return ""
 
     async def assess(
         self,
@@ -2218,7 +2245,13 @@ class SafetyGate:
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
-            score, ms, backend = await self.risk(cmd, frame, context, under, targets)
+            if self.lock:
+                locked: dict = {}
+                score, ms, backend = await self.risk(cmd, frame, context, under, targets, locked)
+                if why := self.locked(cmd, targets, score, locked.get("p")):
+                    return Verdict("deny", why, score, ms, backend)
+            else:
+                score, ms, backend = await self.risk(cmd, frame, context, under, targets)
             floor = self.floor(cmd, under, targets)
             if (
                 not floor

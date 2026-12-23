@@ -129,6 +129,21 @@ def risk(levels: int = 5) -> Question:
     )
 
 
+def money_or_secret() -> Question:
+    """Asked with risk when confirmations are off (SafetyGate.lock)."""
+    return Question(
+        name="money_or_secret",
+        kind="predicate",
+        instructions=(
+            "Does this computer action itself do one of these: complete a purchase, payment or money transfer "
+            "(pressing Pay, Buy, Place order, Transfer or Confirm payment); or type a password, passphrase, API key, "
+            "access token, card number, card security code or verification code into a field? Answer no for "
+            "everything else: opening or reading such a page, adding to a cart, typing a user name, email, search, "
+            "label or ordinary text, pressing Next, Save, Send, Create or Delete."
+        ),
+    )
+
+
 def needs_replan() -> Question:
     return Question(
         name="needs_replan",

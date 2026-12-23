@@ -254,6 +254,10 @@ class BrainConfig:
     # and report it unverified instead of looping to max_turns (robOS 21/12,
     # a posted reel kept the run going for 30 turns). 0 = no limit.
     max_done_claims: int = 0  # the CLI passes Config.max_done_claims (3)
+    # The user hands over the whole task and is not watching (robOS 22/12): a
+    # done or a say before anything was done gets one more turn, and done is
+    # judged against the task, not against the planner's own summary.
+    whole_task: bool = False  # the CLI passes Config.whole_task (True)
     # After a turn that acted but did not say done, ask step_done about the
     # whole task while the next planner turn starts; at or above this the task
     # ends verified and that turn's commands never run. None disables it.
@@ -593,6 +597,8 @@ class Brain:
         # screen since: its done needs no screenshot check, which would only
         # see the same page and ask for more turns.
         self._answered = False
+        self._acted = False  # some line of this run changed something
+        self._nudged: set[str] = set()  # whole_task: one more turn per reason, once
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
         self._turn_verbs: set[str] = set()
@@ -1620,6 +1626,7 @@ class Brain:
             self._last_dispatch_client_t = res.posted_client_t
             if res.error is None:
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
+                self._acted = True
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
         status = "ok" if res.error is None else f"error: {res.error}"
@@ -1906,6 +1913,7 @@ class Brain:
             elements=table.lines(self.space) if table else None,
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
+            whole_task=self.cfg.whole_task,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
         )
         context = build_context(**parts)
@@ -2412,6 +2420,18 @@ class Brain:
             return None
         return f'"{self._opened}" is not in front (the frontmost app is "{front}")'
 
+    def _keep_going(self, reason: str, text: str, turn: int) -> bool:
+        """whole_task: give the planner one more turn, once per reason."""
+        if not self.cfg.whole_task or self.cfg.dry_run or self.cfg.guide:
+            return False
+        if reason in self._nudged or turn >= self.cfg.max_turns:
+            return False
+        self._nudged.add(reason)
+        self.print(f"not done yet: {reason}")
+        self._log("keep_going", turn=turn, reason=reason)
+        self.feedback.append(text)
+        return True
+
     async def _early_done(self) -> float | None:
         """step_done about the whole task on the settled frame."""
         if self._frames_held_now():
@@ -2432,6 +2452,19 @@ class Brain:
         self.print(f"early step_done p={answers[0].probability:.2f} ({answers[0].latency_ms:.0f} ms)")
         return answers[0].probability
 
+    def _done_question(self, summary: str) -> str:
+        if not self.cfg.whole_task:
+            return f"Task: {self.task}\nExpected effect: {summary}"
+        # The planner's summary alone would pass "the form is open, ready to
+        # continue" as the end of a task that asked to fill the form in.
+        ran = "; ".join(self.confirmed[-20:]) or "none"
+        return (
+            f"Task: {self.task}\nCommands already run: {ran}\nThe agent reports: {summary}\n"
+            "Expected effect: every step the task asks for is complete, up to its end or to the point where the "
+            "task says to stop. Earlier steps no longer visible count as done when their commands ran. "
+            "A report that it stopped early or is ready to continue is not complete."
+        )
+
     async def _verify_done(self, summary: str) -> float | None:
         # The caller settled: the done turn may have acted, judge the frame that shows it.
         if why := self._app_check():
@@ -2449,7 +2482,7 @@ class Brain:
             return None
         answers = await self._decide(
             [dq.step_done()],
-            text=f"Task: {self.task}\nExpected effect: {summary}" + await self._app_state(frame),
+            text=self._done_question(summary) + await self._app_state(frame),
             images=[frame],
         )
         if not answers or answers[0].probability is None:
@@ -2657,6 +2690,17 @@ class Brain:
                 result.status = "done"
                 result.summary = self._done_summary or " ".join(self.said[-2:]) or "answered"
                 break
+            if (
+                self._done_summary is None
+                and self._asked()
+                and self._keep_going(
+                    "the planner asked instead of acting",
+                    "Nobody is reading your messages: do not ask or comment. Decide what the user would want and do the "
+                    "next step now. Only if the user alone can go on (login, password, code), say so with done.",
+                    turn,
+                )
+            ):
+                continue
             if self._done_summary is None and self._asked():
                 # The model needs the user (the prompt says: use say). Another
                 # turn would only ask again on the same screen; the user
@@ -2670,6 +2714,14 @@ class Brain:
                     # An answer to a question: the screen has nothing to show.
                     result.status, result.summary = "done", summary
                     break
+                if not self._acted and self._keep_going(
+                    "done before doing anything",
+                    "You wrote done, but you have not done anything yet. Do the steps of the task now, starting from "
+                    "what the screen shows. If the screen already shows the finished task, reply with done alone.",
+                    turn,
+                ):
+                    self._done_summary = None
+                    continue
                 acted = self._last_mutating_cmd is not None
                 self._done_claims = getattr(self, "_done_claims", 0) + 1
                 claims_left = not self.cfg.max_done_claims or self._done_claims < self.cfg.max_done_claims
@@ -2725,6 +2777,12 @@ class Brain:
                         self.print(f"not done yet: step_done p={p:.2f} < {self.cfg.done_threshold}, continuing")
                         self.feedback.append(
                             f"Verifier thinks the task is not done yet (p={p:.2f}). Check the screen and continue."
+                            + (
+                                " Do only the steps still missing. If none is missing, or only the user can go on "
+                                "(login, password, code), reply with done alone; never act past the end of the task."
+                                if self.cfg.whole_task
+                                else ""
+                            )
                         )
                         self._done_summary = None
                         continue

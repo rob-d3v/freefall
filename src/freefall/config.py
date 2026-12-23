@@ -214,6 +214,11 @@ class Config:
     pause_on_user: bool = False
     # Stop after this many refused "done" claims (0 = no limit), see BrainConfig.
     max_done_claims: int = 3
+    # Carry a task to its end without stopping to ask or report halfway
+    # (BrainConfig.whole_task). robOS 22/12: "sempre task completa".
+    whole_task: bool = True
+    # With confirmations off, still refuse payments and typing credentials.
+    lock_money_and_secrets: bool = True
     stop_esc_presses: int = 3
     stop_esc_window_s: float = 1.5
     frames_per_turn: int = 1

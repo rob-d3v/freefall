@@ -83,5 +83,13 @@ async def list_models(base_url: str = "https://openrouter.ai/api/v1") -> list[di
     return resp.json().get("data", [])
 
 
+# Models that can turn reasoning off but plan badly without it. gpt-6-luna on
+# the same form screen (robOS 22/12): 0 of 8 first turns acted with it off (it
+# declined, asked or said done), 7 of 8 with effort low, for about 0.5 s.
+NEEDS_REASONING = ("openai/gpt-6",)
+
+
 def create(model: str, config) -> OpenRouterProvider:
-    return OpenRouterProvider(model, config.api_key("openrouter"), config.base_url("openrouter"))
+    provider = OpenRouterProvider(model, config.api_key("openrouter"), config.base_url("openrouter"))
+    provider.reasoning_required = model.startswith(NEEDS_REASONING)
+    return provider

@@ -107,3 +107,16 @@ def test_classify():
     codex_plan = "Codex error: You’ve hit your usage limit. Upgrade to Plus to continue using Codex, or try again at Dec 21st, 2026 8:00 PM."
     assert fallback.classify(ProviderError(codex_plan))[1] == fallback.PAUSE_NO_CREDIT
     assert fallback.classify(ProviderError("HTTP 502 from x"))[1] == fallback.PAUSE_TRANSIENT
+
+
+def test_one_empty_reply_is_retried_before_leaving_the_planner():
+    class OnceEmpty(Stub):
+        async def stream(self, messages, *, images=(), tools=(), max_tokens=800):
+            self.calls += 1
+            if self.calls > 1:
+                yield self.text
+
+    a, b = OnceEmpty("openrouter:a"), Stub("openrouter:b")
+    p = chain(a, b)
+    assert asyncio.run(collect(p)) == "click 1 2\n"
+    assert (a.calls, b.calls) == (2, 0) and not fallback.paused_until("openrouter:a")

@@ -1097,6 +1097,7 @@ async def _run_async(args, cfg: Config) -> int:
         confirm=terminal_confirm,
         live=live,
         confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
+        lock=cfg.lock_money_and_secrets,
         fast_path=cfg.risk_fast_path,
     )
     tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
@@ -1127,6 +1128,7 @@ async def _run_async(args, cfg: Config) -> int:
             max_tokens=cfg.max_tokens,
             pause_on_user=cfg.pause_on_user,
             max_done_claims=cfg.max_done_claims,
+            whole_task=cfg.whole_task,
             frames_per_turn=cfg.frames_per_turn,
             app_response_timeout_s=cfg.app_response_timeout_s,
             coordinate_space=cfg.coordinate_space,
