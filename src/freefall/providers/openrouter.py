@@ -13,6 +13,7 @@ provider remembers it for later turns.
 
 from __future__ import annotations
 
+from contextlib import aclosing
 from typing import AsyncIterator, Sequence
 
 from .base import Frame, Message, ProviderError, ToolSpec
@@ -62,16 +63,20 @@ class OpenRouterProvider(OpenAICompatibleProvider):
         max_tokens: int = 800,
     ) -> AsyncIterator[str]:
         try:
-            async for text in super().stream(messages, images=images, tools=tools, max_tokens=max_tokens):
-                yield text
+            async with aclosing(
+                super().stream(messages, images=images, tools=tools, max_tokens=max_tokens)
+            ) as texts:
+                async for text in texts:
+                    yield text
             return
         except ProviderError as exc:
             # An HTTP 400 comes before any text, so nothing was yielded yet.
             if self.reasoning_required or not reasoning_mandatory(exc):
                 raise
         self.reasoning_required = True
-        async for text in super().stream(messages, images=images, tools=tools, max_tokens=max_tokens):
-            yield text
+        async with aclosing(super().stream(messages, images=images, tools=tools, max_tokens=max_tokens)) as texts:
+            async for text in texts:
+                yield text
 
 
 async def list_models(base_url: str = "https://openrouter.ai/api/v1") -> list[dict]:

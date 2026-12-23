@@ -817,6 +817,35 @@ def chatgpt_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | 
     return line, fix
 
 
+def claude_plan_check(cfg: Config, state=None) -> tuple[str, str | None]:
+    """(status line, fix or None) for `claude-code:`, the user's own Claude
+    Code. Runs only `claude auth status` and reports its category."""
+    from . import accounts
+    from .providers.claude_code import find_claude
+
+    chain = cfg.provider.removeprefix("fallback:").split("|")
+    mine = [m.strip() for m in chain if m.strip().startswith("claude-code:")]
+    judge = "claude-code:" in cfg.decider
+    exe = find_claude(getattr(cfg, "claude_bin", None))
+    if not exe:
+        fix = "Install Claude Code and sign in with `claude`, or pick another provider."
+        return "Claude Code not found (optional: provider claude-code:)", fix if mine or judge else None
+    cli = next(c for c in accounts.CLIS if c.id == "claude")
+    found = (state or accounts.check)(cli)
+    words = {accounts.SIGNED_IN: "signed in", accounts.SIGNED_OUT: "not signed in"}.get(found, "sign-in state unknown")
+    line = f"Claude Code at {exe}, {words}"
+    if mine:
+        line += f"; selected as {mine[0]}"
+        if chain[0].strip() != mine[0]:
+            line += " (in the chain, not first)"
+    elif not judge:
+        line += "; use it with provider claude-code:claude-haiku-5-5"
+    fix = None
+    if (mine or judge) and found == accounts.SIGNED_OUT:
+        fix = "claude-code: is selected but Claude Code is not signed in. Run `claude` and sign in."
+    return line, fix
+
+
 def agent_accounts_check(detect=None) -> list[str]:
     """`codex login status`, `claude auth status` and `agy login --status`, at
     once, each with a deadline; categories only, no credential file opened."""
@@ -916,6 +945,8 @@ def cmd_doctor(args) -> int:
     print_report(f"Voice (speech-to-text): {voice_line}", rest="  ")
     plan_line, plan_fix = chatgpt_plan_check(cfg)
     print_report(f"ChatGPT plan: {plan_line}", rest="  ")
+    claude_line, claude_fix = claude_plan_check(cfg)
+    print_report(f"Claude plan (your own use only): {claude_line}", rest="  ")
     print_report("Agent CLIs signed in on this computer (their own status command only):")
     for line in agent_accounts_check():
         print_report(line, first="  ", rest="    ")
@@ -936,6 +967,8 @@ def cmd_doctor(args) -> int:
         fixes.append(voice_fix)
     if plan_fix:
         fixes.append(plan_fix)
+    if claude_fix:
+        fixes.append(claude_fix)
     for note in doctor_notes(cfg):
         print()
         print_report(f"Note: {note}", rest="  ")

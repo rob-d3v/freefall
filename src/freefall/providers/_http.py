@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Awaitable, Callable
 
 import httpx
 
@@ -62,9 +62,15 @@ def client(base_url: str = "") -> httpx.AsyncClient:
     return c
 
 
+# What else a provider keeps open between turns (claude_code.py: a waiting process).
+closers: list[Callable[[], Awaitable[None]]] = []
+
+
 async def aclose_all() -> None:
     """Close this loop's pooled clients. Clients from another loop cannot be
     closed safely from here; they are dropped and reclaimed by the GC."""
+    for close in closers:
+        await close()
     loop = asyncio.get_running_loop()
     for key in [k for k, (owner, _) in _clients.items() if owner is loop]:
         await _clients.pop(key)[1].aclose()

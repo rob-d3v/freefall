@@ -25,6 +25,7 @@ import json
 import os
 import sys
 import time
+from contextlib import aclosing
 from pathlib import Path
 from typing import Any, AsyncIterator, Sequence
 
@@ -60,6 +61,7 @@ NO_CREDIT_MARKS = (
     # Claude Code on a Claude plan: "You've hit your limit · resets 3pm".
     "hit your limit",
     "limit reached",
+    "please run /login",
     "upgrade to plus",
     "not supported when using codex with a chatgpt account",
 )
@@ -217,10 +219,15 @@ class FallbackProvider:
             said = False
             try:
                 provider = self._member(self.index)
-                async for delta in provider.stream(messages, images=images, tools=tools, max_tokens=max_tokens):
-                    if delta:
-                        said = True
-                    yield delta
+                # aclosing: a turn stopped half way closes the member's stream now
+                # (its connection or process), not whenever it is collected.
+                async with aclosing(
+                    provider.stream(messages, images=images, tools=tools, max_tokens=max_tokens)
+                ) as deltas:
+                    async for delta in deltas:
+                        if delta:
+                            said = True
+                        yield delta
                 if not said and emptied != spec:
                     # A planner now and then answers nothing; the next try is
                     # usually fine, and cheaper than leaving it for a weaker one.
