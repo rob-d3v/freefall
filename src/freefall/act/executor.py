@@ -29,6 +29,9 @@ def type_refusal(n: int, limit: int) -> str | None:
     )
 
 
+USER_HAD_CONTROL = "the user had control of this desktop; the screen may have changed"
+
+
 @dataclass
 class ExecResult:
     command: Command
@@ -57,8 +60,23 @@ class Executor:
         self.pointer: tuple[float, float] | None = None
         self.pressed_at: tuple[float, float] | None = None
 
+    async def _waited_for_user(self) -> bool:
+        """On a desktop shared by turns (nested.py): when the user has control,
+        let go of everything and wait for the turn back. True means the screen
+        may have changed, so the line must not act on old positions."""
+        taken = getattr(self.backend, "user_has_control", None) if self.live else None
+        if taken is None or not taken():
+            return False
+        self.release_all()
+        while taken() and not self.killswitch.stopped:
+            await asyncio.sleep(0.3)
+        return True
+
     async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
         res = ExecResult(cmd)
+        if await self._waited_for_user():
+            res.error = USER_HAD_CONTROL
+            return res
         if cmd.verb in ELEMENT_VERBS:
             # Only a client that sent the element table can act on its ids.
             res.error = "element commands need a client with an element table"
@@ -128,6 +146,9 @@ class Executor:
         for index, ev in enumerate(res.events, 1):
             if self.killswitch.stopped:
                 res.error = "stopped by kill switch"
+                break
+            if await self._waited_for_user():
+                res.error = USER_HAD_CONTROL
                 break
             if ev.kind == "sleep":
                 await asyncio.sleep(ev.ms / 1000.0)

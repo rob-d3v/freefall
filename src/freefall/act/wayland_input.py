@@ -188,6 +188,9 @@ class NestedBackend:
         self._dev.move(x, y, *self._size)
         nested.set_cursor(x, y)
 
+    def user_has_control(self) -> bool:
+        return nested.user_has_control()
+
     def post(self, e: OSEvent) -> None:
         if e.kind == "sleep":
             time.sleep(e.ms / 1000.0)

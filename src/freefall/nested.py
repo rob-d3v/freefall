@@ -29,6 +29,21 @@ def active() -> bool:
     )
 
 
+def user_has_control() -> bool:
+    """The user took the space's mouse and keyboard (or was asked to): the run
+    must neither act nor look. FREEFALL_ESPACO_CONTROLE names a file whose
+    first word says whose turn it is; anything but "agente" is the user."""
+    path = os.environ.get("FREEFALL_ESPACO_CONTROLE")
+    if not path or not active():
+        return False
+    try:
+        with open(path, encoding="utf-8") as f:
+            words = f.read().split()
+    except OSError:
+        return False
+    return bool(words) and words[0] != "agente"
+
+
 def swaymsg(*args: str) -> str:
     from .hyprland import HyprlandError
 

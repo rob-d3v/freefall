@@ -171,8 +171,11 @@ class GrimBackend:
         import io
         import subprocess
 
+        from .. import nested
         from .displays_hypr import monitor_name
 
+        while nested.user_has_control():  # the user may be typing a password there
+            time.sleep(0.3)
         args = ["grim", "-t", "ppm", "-o", monitor_name(display.display_id)]
         if self.shows_cursor:
             args.append("-c")

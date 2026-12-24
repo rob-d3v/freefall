@@ -153,3 +153,39 @@ def test_a_desktop_without_virtual_devices_is_refused(tmp_path, monkeypatch):
 def test_a_launcher_can_open_the_browser(monkeypatch):
     monkeypatch.setenv("FREEFALL_ESPACO_ABRIR", "robos-espaco navegador")
     assert nested.browser_args("https://example.com/") == ["robos-espaco", "navegador", "https://example.com/"]
+
+
+def test_turn_file_says_who_has_control(space, monkeypatch, tmp_path):
+    turn = tmp_path / "controle"
+    assert not nested.user_has_control()  # no file configured
+    monkeypatch.setenv("FREEFALL_ESPACO_CONTROLE", str(turn))
+    assert not nested.user_has_control()  # not written yet
+    for text, user in (("agente", False), ("robson", True), ("chamando\tcode from the phone", True), ("", False)):
+        turn.write_text(text)
+        assert nested.user_has_control() is user
+
+
+def test_executor_waits_for_its_turn_and_then_looks_again():
+    import asyncio
+
+    from freefall.act.events import OSEvent
+    from freefall.act.executor import USER_HAD_CONTROL, ExecResult, Executor
+    from freefall.clock import SessionClock
+
+    class Shared:
+        turns = [False, True, True, False]
+        posted: list = []
+
+        def user_has_control(self):
+            return self.turns.pop(0) if self.turns else False
+
+        def post(self, ev):
+            self.posted.append(ev.kind)
+
+    executor = Executor(Shared(), SessionClock(), live=True)
+    res = ExecResult(command=type("C", (), {"verb": "click"})())
+    res.events = [OSEvent("mouse_move", 1, 1), OSEvent("mouse_down", 1, 1), OSEvent("mouse_up", 1, 1)]
+    asyncio.run(executor._post_events(res))
+    assert executor.backend.posted == ["mouse_move"]
+    assert res.error == USER_HAD_CONTROL
+    assert executor.backend.turns == []
