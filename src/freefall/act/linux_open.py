@@ -15,6 +15,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .. import nested
 from ..open_links import SCHEME, link_error
 
 
@@ -72,6 +73,11 @@ def find_app(name: str) -> str | None:
     return None
 
 
+def _virtual_env() -> dict[str, str] | None:
+    """The environment for an app opened off the user's desktop, or None."""
+    return nested.app_env() if nested.active() else _x11_env()
+
+
 def _x11_env() -> dict[str, str] | None:
     """X11 mode (freefall/x11.py): the app must open on the virtual X screen,
     so the Wayland and Hyprland variables of the user's session are dropped."""
@@ -91,12 +97,36 @@ def _spawn(args: list[str]) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
-        env=_x11_env(),
+        env=_virtual_env(),
     )
+
+
+def _open_nested(text: str) -> str:
+    """`open` in the agent space (freefall/nested.py): links and browsers use
+    that space's own browser, never the one running on the user's desktop."""
+    if SCHEME.match(text):
+        if err := link_error(text):
+            raise ValueError(err)
+        _spawn(nested.browser_args(text))
+        return text
+    path = Path(os.path.expanduser(text))
+    if path.is_absolute() and path.is_dir():
+        _spawn(["gio", "open", str(path)])
+        return str(path)
+    did = find_app(text)
+    if did is None:
+        raise ValueError(f"no app named {text!r} in the launcher")
+    if did.lower().startswith(nested.BROWSERS):
+        _spawn(nested.browser_args())
+    else:
+        _spawn(["gtk-launch", did.removesuffix(".desktop")])
+    return did
 
 
 def open_target(text: str) -> str:
     text = text.strip()
+    if nested.active():
+        return _open_nested(text)
     x11_mode = _x11_env() is not None
     if SCHEME.match(text) and x11_mode:
         # xdg-open hands a link to the browser already running on the

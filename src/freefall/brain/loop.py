@@ -111,6 +111,7 @@ RETARGET_POLL_S = 0.05
 # Turns in a row whose every line was refused before a run stops as stuck
 # (public #1226): a refused line never reaches the client, so the screen
 # cannot change and more turns only repeat the refusal.
+SAME_TEXT_TURNS_LIMIT = 4  # turns in a row typing the same text before the run stops
 REFUSED_TURNS_LIMIT = 3
 REFUSED_STUCK = "every line was refused"
 # Told after an app opened in Background mode (the client said `open: app`).
@@ -162,10 +163,29 @@ _SUSTAINED = re.compile(
 )
 
 
+MAX_IDLE_REPLANS = 2  # needs_replan interrupts in a row before a turn may act
+
+_CLOCK_BEFORE = re.compile(r"\b(?:às|as|à|das|até|ate|at|until|by|from|to)\s*$", re.I)
+_FOR_BEFORE = re.compile(r"\b(?:por|durante|for)\s+(?:uns|umas|cerca de|about)?\s*$", re.I)
+_KEEP_UP = re.compile(
+    r"\b(?:jogue|joga|jogar|joguem|play|playing|keep|continue|continua|fique|fica|monitore|acompanhe|assista|watch|"
+    r"espere|aguarde|wait)\b[^.;,\n]*$",
+    re.I,
+)
+
+
 def task_seconds(task: str) -> float | None:
-    """Seconds the task asks for ("por 1min", "for 30 seconds"), else None."""
-    m = _DURATION.search(task or "")
-    if m:
+    """Seconds the task asks for ("por 1min", "for 30 seconds"), else None.
+
+    A clock time ("às 19h", "at 7 h") or a length that describes something
+    ("o vídeo de 30 segundos") is not a time to keep going for."""
+    text = task or ""
+    for m in _DURATION.finditer(text):
+        before = text[: m.start()]
+        if _CLOCK_BEFORE.search(before):
+            continue
+        if not (_FOR_BEFORE.search(before) or _KEEP_UP.search(before)):
+            continue
         n = float(m.group(1).replace(",", "."))
         u = m.group(2).lower()
         return n * (3600 if u.startswith(("h",)) else 60 if u.startswith("m") else 1)
@@ -608,6 +628,9 @@ class Brain:
         self._turn_actions: list[str] = []
         self._prev_actions: list[str] = []
         self._repeat_streak = 0
+        # Turns in a row that typed the very same text, and that text.
+        self._typed_streak = 0
+        self._prev_typed: list[str] = []
         self._refused_streak = 0  # turns in a row that ran nothing because every line was refused
         self.replans_skipped = 0  # stale-plan checks the element table answered without a frame upload
         # Areas (changed_rect) that changed on their own during this task, not
@@ -2182,6 +2205,21 @@ class Brain:
                     return True
             return False  # a turn without actions (say, wait) neither repeats nor resets
         self._refused_streak = 0
+        # Typing the same text again and again is stuck even when the screen
+        # moves: a caret, a counter or a half-typed field always changes it
+        # (robOS 23/12: 40 turns on one e-mail field).
+        typed = [a for a in acts if a.startswith(("type ", "write "))]
+        self._typed_streak = self._typed_streak + 1 if typed and typed == self._prev_typed else 1 if typed else 0
+        self._prev_typed = typed
+        if self._typed_streak >= SAME_TEXT_TURNS_LIMIT:
+            result.status = "stuck"
+            result.error = f"typed the same text in {self._typed_streak} turns in a row and it never came out right"
+            return True
+        if self._typed_streak == SAME_TEXT_TURNS_LIMIT - 1:
+            self.feedback.append(
+                f"You typed the same text in {self._typed_streak} turns in a row. If the field still looks wrong, do "
+                "not type it again: say what you see in the field and what is blocking you. If it is right, go on."
+            )
         # Counted, not timed: a changed frame pushed during the turn can carry
         # the same clock reading as the turn's start where the clock is coarse.
         moved = changes0 is not None and getattr(self.ring, "changes", changes0) > changes0
@@ -2205,6 +2243,17 @@ class Brain:
     async def _replan_watch(self, request_t: float) -> None:
         """Mid-stream stale-plan detection: an unexpected screen change (not
         right after our own action) triggers a `needs_replan` question."""
+        # Replans in a row with nothing dispatched in between: something on
+        # screen keeps moving by itself (a running timer, a spinner) and a
+        # slower planner never got to its first command (robOS 23/12: 55 turns,
+        # 0 commands). After two, let the turn act; the next one asks again.
+        since, count = getattr(self, "_idle_replans", (None, 0))
+        if since != self._last_dispatch_t:
+            count = 0
+        if count >= MAX_IDLE_REPLANS:
+            self._idle_replans = (self._last_dispatch_t, 0)
+            self._log("replan_skipped", why="replanned without acting")
+            return
         checked_seq = 0
         base = self.ring.newest()  # what the planner was shown
         while True:
@@ -2234,6 +2283,7 @@ class Brain:
             if answers and (answers[0].probability or 0) >= 0.6:
                 self.print(f"needs_replan p={answers[0].probability:.2f}: stopping this turn")
                 self.feedback.append("The screen changed unexpectedly; re-plan from the new screenshot.")
+                self._idle_replans = (self._last_dispatch_t, count + 1)
                 self.interrupt("needs_replan")
                 return
 

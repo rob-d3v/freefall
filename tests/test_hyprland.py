@@ -157,6 +157,13 @@ def test_timed_and_sustained_tasks():
     assert task_seconds("play for 30 seconds") == 30
     assert task_seconds("jogue por um minuto") == 60
     assert task_seconds("abre o chrome") is None
+    # A clock time or the length of a thing is not a time to keep going for
+    # (robOS 23/12: "post agendado às 19h" kept the run alive for 26 dones).
+    assert task_seconds("escreva exatamente: post agendado às 19h. Depois pare.") is None
+    assert task_seconds("agende o post para 24/12 às 10h") is None
+    assert task_seconds("envie o vídeo de 30 segundos") is None
+    assert task_seconds("espere 10 segundos e feche") == 10
+    assert not sustained_task("agende o post para 24/12 às 10h")
     assert sustained_task("jogue mahjong no navegador")
     assert sustained_task("keep scrolling the feed")
     assert not sustained_task("abre uma aba nova e pesquisa mahjong online")

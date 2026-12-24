@@ -64,6 +64,33 @@ _NAMED = {
     ",": "KEY_COMMA",
     ".": "KEY_DOT",
 }
+# wtype numbers the characters of a text in order of appearance, and that number
+# reaches the app as a physical key: 1 is Esc, 14 is Backspace, 15 is Tab, 28 is
+# Enter. Chrome obeys the physical key, so `support@example.solutions` lost
+# letters at its 14th different character (robOS 23/12: 40 turns on one field).
+# Slot 1 goes to a harmless Shift tap and each call stays inside slots 2 to 13.
+WTYPE_SAFE_CHARS = 12
+WTYPE_FILLER = "Shift_L"
+
+
+def wtype_chunks(text: str) -> list[str]:
+    """Split text so no piece has more than WTYPE_SAFE_CHARS different characters."""
+    chunks: list[str] = []
+    start, seen = 0, set()
+    for i, ch in enumerate(text):
+        if ch not in seen and len(seen) == WTYPE_SAFE_CHARS:
+            chunks.append(text[start:i])
+            start, seen = i, set()
+        seen.add(ch)
+    if text:
+        chunks.append(text[start:])
+    return chunks
+
+
+def wtype_command(chunk: str) -> list[str]:
+    return ["wtype", "-k", WTYPE_FILLER, "-d", "4", "--", chunk]
+
+
 _BUTTONS = {"left": "BTN_LEFT", "right": "BTN_RIGHT", "middle": "BTN_MIDDLE"}
 
 
@@ -122,7 +149,7 @@ class HyprlandBackend:
             return
         if e.kind in {"mouse_move", "mouse_drag", "mouse_down", "mouse_up", "scroll"}:
             if e.x is not None and e.y is not None:
-                hyprland.move_cursor(e.x, e.y)
+                (hyprland.glide_cursor if e.kind == "mouse_move" else hyprland.move_cursor)(e.x, e.y)
                 if e.kind == "mouse_drag":
                     # A drag needs pointer motion events, not just a warp: nudge
                     # so the client sees movement with the button held.
@@ -181,9 +208,10 @@ class HyprlandBackend:
         # Held modifiers would turn typed text into shortcuts.
         if self._down & {self._e.KEY_LEFTCTRL, self._e.KEY_RIGHTCTRL, self._e.KEY_LEFTMETA, self._e.KEY_LEFTALT}:
             raise ValueError("release the held modifiers before typing text")
-        done = subprocess.run(["wtype", "-d", "4", "--", text], capture_output=True, text=True, timeout=60)
-        if done.returncode != 0:
-            raise OSError(done.returncode, f"wtype failed: {done.stderr.strip()[:200]}")
+        for chunk in wtype_chunks(text):
+            done = subprocess.run(wtype_command(chunk), capture_output=True, text=True, timeout=60)
+            if done.returncode != 0:
+                raise OSError(done.returncode, f"wtype failed: {done.stderr.strip()[:200]}")
 
     def release_everything(self) -> None:
         for code in list(self._down):
