@@ -39,6 +39,7 @@ def space(monkeypatch):
     monkeypatch.setattr(nested.sys, "platform", "linux")
     monkeypatch.setenv("FREEFALL_ESPACO", "1")
     monkeypatch.setenv("SWAYSOCK", "/x")
+    monkeypatch.delenv("FREEFALL_ESPACO_ABRIR", raising=False)
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-9")
     monkeypatch.delenv("FREEFALL_X11", raising=False)
     monkeypatch.setattr(nested, "swaymsg", fake)
@@ -147,3 +148,8 @@ def test_a_desktop_without_virtual_devices_is_refused(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="virtual_pointer"):
         wayland_input.WaylandDevices(b"")
     assert os.path.exists(path)
+
+
+def test_a_launcher_can_open_the_browser(monkeypatch):
+    monkeypatch.setenv("FREEFALL_ESPACO_ABRIR", "robos-espaco navegador")
+    assert nested.browser_args("https://example.com/") == ["robos-espaco", "navegador", "https://example.com/"]

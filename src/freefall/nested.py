@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 
@@ -154,6 +155,8 @@ def browser_args(url: str | None = None) -> list[str]:
     """The browser of the agent space. It needs its own profile folder: with
     the user's, Chrome hands the page to the window already open on the
     user's desktop. An open one gets the page in the same window."""
+    if launcher := os.environ.get("FREEFALL_ESPACO_ABRIR"):  # e.g. "robos-espaco navegador"
+        return shlex.split(launcher) + ([url] if url else [])
     profile = os.environ.get("FREEFALL_ESPACO_PERFIL") or os.path.expanduser("~/.config/chrome-espaco")
     exe = os.environ.get("FREEFALL_ESPACO_NAVEGADOR") or "google-chrome-stable"
     args = [
