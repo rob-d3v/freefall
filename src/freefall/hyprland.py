@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import time
 
+from . import nested
+
 # What the planner may do with `hypr <action> [arg]`. Running programs
 # (exec) and ending the session (exit) are not here: opening apps goes
 # through `open`, which has its own rules. "close" asks first (it can lose work).
@@ -40,6 +42,8 @@ def running() -> bool:
     mode (FREEFALL_X11=1): the run drives a virtual X screen, not Hyprland."""
     if os.environ.get("FREEFALL_X11") == "1" and os.environ.get("DISPLAY"):
         return False
+    if nested.active():
+        return True  # the agent space answers the same questions (freefall/nested.py)
     return bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")) and shutil.which("hyprctl") is not None
 
 
@@ -57,6 +61,8 @@ def _run(args: list[str], timeout: float = 3.0) -> str:
 
 def query(what: str):
     """`hyprctl -j <what>` parsed: monitors, clients, activewindow, workspaces, cursorpos..."""
+    if nested.active():
+        return nested.query(what)
     out = _run(["-j", what])
     try:
         return json.loads(out)
@@ -204,12 +210,34 @@ def find_window(words: str) -> dict | None:
 _DIRS = {"l": "l", "left": "l", "r": "r", "right": "r", "u": "u", "up": "u", "d": "d", "down": "d"}
 
 
+def _run_nested(action: str, arg: str) -> str:
+    """run_action for the agent space: the same arguments, checked the same way."""
+    if action in ("workspace", "move-to"):
+        if not (arg.isdigit() and 1 <= int(arg) <= 99) and arg not in ("+1", "-1", "e+1", "e-1"):
+            raise HyprlandError("workspace takes a number from 1 to 99, +1 or -1")
+    elif action == "focus":
+        win = next((w for w in windows() if w.get("address") == arg[8:]), None) if arg.startswith("address:") else find_window(arg)
+        if win is None:
+            raise HyprlandError(f"no window matches {arg!r}")
+        nested.run("focus", win["address"])
+        return f"focus {win['class']} ({win['title'][:40]})"
+    elif action in ("focus-dir", "monitor"):
+        d = _DIRS.get(arg.lower())
+        if d is None:
+            raise HyprlandError(f"{action} takes l, r, u or d")
+        arg = d
+    nested.run(action, arg)
+    return f"{action} {arg}".strip()
+
+
 def run_action(action: str, arg: str = "") -> str:
     """Do one planner `hypr` action. Returns what was done, for the log."""
     if action not in ACTIONS:
         raise HyprlandError(f"unknown hypr action {action!r}; known: {', '.join(ACTIONS)}")
-    lua = lua_mode()
     arg = arg.strip()
+    if nested.active():
+        return _run_nested(action, arg)
+    lua = lua_mode()
     if action in ("workspace", "move-to"):
         if not (arg.isdigit() and 1 <= int(arg) <= 99) and arg not in ("+1", "-1", "e+1", "e-1"):
             raise HyprlandError("workspace takes a number from 1 to 99, +1 or -1")

@@ -19,6 +19,12 @@ def live_backend():
             from .x11_input import X11Backend
 
             return X11Backend()
+        from .. import nested
+
+        if nested.active():
+            from .wayland_input import NestedBackend
+
+            return NestedBackend()
         from .hyprland_input import HyprlandBackend
 
         return HyprlandBackend()

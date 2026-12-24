@@ -1857,9 +1857,9 @@ def risk_answer(answers, name: str) -> Answer | None:
 
 
 def _x11_virtual() -> bool:
-    from .. import x11
+    from .. import nested, x11
 
-    return x11.active()
+    return x11.active() or nested.active()
 
 
 class SafetyGate:
