@@ -57,8 +57,18 @@ class LockUnavailable(AgentActing):
 
 
 def lock_path() -> Path:
-    """Fixed per user: a run cannot pick another lock with --data-dir."""
-    return Path.home() / ".freefall" / FILE_NAME
+    """Fixed per user and per screen: a run cannot pick another lock with
+    --data-dir. The agent space and each virtual X screen have a pointer and
+    keyboard of their own, so a run there does not fight one on the desktop."""
+    from .. import nested, x11
+
+    name = FILE_NAME
+    if nested.active():
+        name = "acting-space.lock"
+    elif x11.active():
+        screen = "".join(c for c in os.environ["DISPLAY"].split(".")[0] if c.isalnum())
+        name = f"acting-x{screen}.lock"
+    return Path.home() / ".freefall" / name
 
 
 def _try_lock(fd: int) -> bool:

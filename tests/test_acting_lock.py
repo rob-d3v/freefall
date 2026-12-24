@@ -161,3 +161,22 @@ def test_the_cli_says_why_it_refused(monkeypatch, capsys):
     args = cli.build_parser().parse_args(["run", "--text", "x", "--provider", "fake:s"])
     assert cli.cmd_run(args) == 2
     assert "Another Freefall agent is acting" in capsys.readouterr().err
+
+
+def test_each_screen_has_its_own_lock(monkeypatch):
+    for name in ("FREEFALL_ESPACO", "FREEFALL_X11", "SWAYSOCK", "WAYLAND_DISPLAY", "DISPLAY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    desktop = real_lock_path()
+    assert desktop.name == "acting.lock"
+    monkeypatch.setenv("FREEFALL_ESPACO", "1")
+    assert real_lock_path() == desktop  # the flag alone is not another screen
+    monkeypatch.setenv("SWAYSOCK", "/run/s")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-9")
+    space = real_lock_path()
+    monkeypatch.delenv("FREEFALL_ESPACO")
+    monkeypatch.setenv("FREEFALL_X11", "1")
+    monkeypatch.setenv("DISPLAY", ":98")
+    assert len({desktop, space, real_lock_path()}) == 3
+    monkeypatch.setenv("DISPLAY", ":98.0")
+    assert real_lock_path().name == "acting-x98.lock"
